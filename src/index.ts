@@ -7,7 +7,8 @@ import { ConfigError, loadConfig } from "./config.ts";
 import { PostgresStore } from "./db/store.ts";
 import { createCommandHandler, createInstallationHandler, createUsageHandler } from "./discord/commands.ts";
 import { ConversationContext } from "./discord/context.ts";
-import { DiscordGateway, participantMessage, messageTrigger, observeChannel, snapshot } from "./discord/gateway.ts";
+import { DiscordGateway, observeChannel } from "./discord/gateway.ts";
+import { createMessageIntake } from "./discord/intake.ts";
 import { ChatWorker } from "./discord/worker.ts";
 import { Journal, JournalError } from "./logging/journal.ts";
 import { thinkingText } from "./types.ts";
@@ -100,31 +101,10 @@ async function start() {
       }
     })();
   });
-  const intake = new Map<string, Promise<void>>();
+  const intake = createMessageIntake(journal, installed, peers);
   function receive(message: Message, peerFinal = false) {
-    if (!accepting || !client.user || !participantMessage(message, client.user.id, peers) ||
-        message.channel.type !== ChannelType.GuildText) return;
-    const channel = observeChannel(message.channel);
-    const botId = client.user.id;
-    const enabled = installed.has(channel.channelId);
-    // Preserve event order even when fetching a reply reference is slow.
-    const input = snapshot(message, "user");
-    const pending = (intake.get(channel.channelId) ?? Promise.resolve()).then(async () => {
-      const peerPending = Boolean(input.isBot && input.text === thinkingText);
-      const blockedPeer = input.isBot && !enabled;
-      const { trigger, referenceLookupFailed } = peerPending || blockedPeer ? {} :
-        await messageTrigger(message, botId, enabled);
-      await journal.append({
-        kind: "incoming", channel, messageId: message.id, trigger, referenceLookupFailed,
-        installedAtReceipt: enabled,
-        message: input, peerPending, peerFinal,
-        intakeReason: peerPending ? "peer_thinking" : blockedPeer ? "peer_not_installed" : undefined,
-      });
-    });
-    const settled = pending.catch(() => {});
-    intake.set(channel.channelId, settled);
-    void settled.finally(() => { if (intake.get(channel.channelId) === settled) intake.delete(channel.channelId); });
-    track(pending, "message_intake_failed");
+    if (!accepting || !client.user) return;
+    track(intake(message, client.user.id, peerFinal), "message_intake_failed");
   }
   client.on(Events.MessageCreate, (message) => receive(message));
   client.on(Events.MessageUpdate, (_, message) => {

@@ -266,6 +266,38 @@ test("context keeps same-epoch earlier messages and degrades on OCR and embeddin
   expect(events).toContainEqual({ stage: "ocr", outcome: "failed", data: { attachmentId: image.id } });
 });
 
+test("human direct calls refresh and save recent Discord history even with twenty stored messages", async () => {
+  const stored = Array.from({ length: 20 }, (_, index) => message(String(100 + index), "較早的對話"));
+  const fresh = message("200", "剛才沒有呼叫 Bot 的對話");
+  const saved: string[] = [];
+  let fetches = 0;
+  const store: ContextStore = {
+    recent: async () => stored,
+    saveContext: async (_, items) => { saved.push(...items.map(({ id }) => id)); },
+    saveOcr: async () => {},
+    missingVectors: async (_, ids) => ids,
+    saveVectors: async () => {},
+    search: async () => [],
+  };
+  const ctx = new ConversationContext(store, { botId, history: async (channelId, before, limit) => {
+    expect(channelId).toBe(initialScope.channelId);
+    expect(before).toBe("300");
+    expect(limit).toBe(20);
+    fetches++;
+    return [fresh];
+  } }, undefined, undefined);
+  for (const trigger of ["mention", "reply"] as const) {
+    const result = await ctx.build(turn({ id: "300", message: message("300"), trigger }), ignore);
+    expect(result.history).toHaveLength(20);
+    expect(result.history.at(-1)).toMatchObject({ id: fresh.id, text: fresh.text });
+    expect(result.history.some(({ id }) => id === stored[0].id)).toBe(false);
+  }
+  expect(saved).toEqual([fresh.id, fresh.id]);
+  expect(fetches).toBe(2);
+  await ctx.build(turn({ trigger: "installed" }), ignore);
+  expect(fetches).toBe(2);
+});
+
 test("corrupted bot messages are excluded from recent context and retrieved memory", async () => {
   const broken = { ...message("555000000000000001", malformedReply), role: "assistant" as const };
   const olderBroken = { ...broken, id: "555000000000000000" };

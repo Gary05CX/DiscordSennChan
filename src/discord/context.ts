@@ -77,7 +77,9 @@ export class ConversationContext {
   async build(turn: Turn, audit: RecordAudit) {
     const stored = (await this.store.recent(turn)).filter(usableHistory);
     let recent = stored;
-    if (stored.length < 20) {
+    // Direct calls refresh recent history even when older calls already filled the database.
+    const explicit = !turn.message.isBot && (turn.trigger === "mention" || turn.trigger === "reply");
+    if (explicit || stored.length < 20) {
       await audit({ stage: "discord_history", outcome: "started" });
       let fetched: ChatMessage[] | undefined;
       try {

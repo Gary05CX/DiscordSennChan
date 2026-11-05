@@ -118,7 +118,9 @@ sudo journalctl -u discordsennchan -n 50 --no-pager
 
 `/usage` 會加總資料庫中與目前 `LLM_MODEL` 相符的用量，涵蓋重啟前仍留存的紀錄。`LLM_BASE_URL=https://pass.wafer.ai/v1` 時，指令透過 Wafer 模型目錄讀取現行費率，依一般輸入、快取輸入和輸出 token 分別估算美元費用。其他模型、embedding、未留下用量的請求及已清除的紀錄都不納入估算。歷史紀錄只有模型 ID，同名模型若曾透過其他供應商使用，也會套用現行 Wafer 費率。 [Wafer 模型目錄](https://docs.wafer.ai/serverless/models#pricing) · [Wafer 計費文件](https://docs.wafer.ai/serverless/usage#how-requests-are-billed)
 
-`turn_log` 是一張實體橫表，每則收到的訊息一列。用伺服器、頻道和收訊時的安裝狀態篩選，包含明確提及或回覆 Bot 的訊息。收訊時建立紀錄，處理結束或中斷時彙整前文、用量、來源和工具，送達後寫入送達結果。
+未安裝或已 `/uninstall` 的頻道不會持續記錄一般訊息，真人提及或回覆 Bot 時才保存該次對話。每次真人直接呼叫都會向 Discord 讀取最近最多 20 則前文，實際使用的前文仍保存於 `messages`，即使資料庫已有 20 則舊紀錄也會更新。已安裝頻道維持持續記錄與自動回覆。這項變更不清除既有資料，也不需要新增資料庫遷移；更新程式並重啟服務後生效。
+
+`turn_log` 是一張實體橫表，每則進入處理流程的訊息一列，包含已安裝頻道中略過回覆的訊息，以及未安裝頻道中真人明確提及或回覆 Bot 的訊息。按需讀取的前文不會另外建立輪次。用伺服器、頻道和收訊時的安裝狀態篩選。收訊時建立紀錄，處理結束或中斷時彙整前文、用量、來源和工具，送達後寫入送達結果。
 
 ```sql
 SELECT *
