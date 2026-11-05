@@ -106,7 +106,7 @@ sudo systemctl status discordsennchan --no-pager
 sudo journalctl -u discordsennchan -n 50 --no-pager
 ```
 
-在測試伺服器驗收後，可執行 `run_release run commands:deploy --scope global`。以一般成員和具備「管理頻道」權限的成員分別測試 `/install` 與 `/uninstall`。重複執行兩個指令，確認每次都有稽核紀錄。執行 `/uninstall` 後，確認頻道回到提及或 Reply 才觸發的模式。另測試多人前文與靜默判斷、繁中和粵語回覆、OCR、搜尋，以及年齡限制頻道的審查。使用測試模型或無害的預設拒絕樣本來核對審查與逾時路徑。
+在測試伺服器驗收後，可執行 `run_release run commands:deploy --scope global`。以一般成員和具備「管理頻道」權限的成員分別測試 `/install` 與 `/uninstall`。重複執行兩個指令，確認每次都有稽核紀錄。以一般成員測試 `/help` 的簡介及最下方網站連結，並確認 `/author` 僅回覆 `https://gary05cx.com/`。執行 `/uninstall` 後，確認頻道回到提及或 Reply 才觸發的模式。另測試多人前文與靜默判斷、繁中和粵語回覆、OCR、搜尋，以及年齡限制頻道的審查。使用測試模型或無害的預設拒絕樣本來核對審查與逾時路徑。
 
 更新時先準備新 release，執行型別檢查與測試，備份 PostgreSQL，停止 Bot，遷移後再切換 `current` 並啟動。新增指令時，請在已使用的註冊範圍重跑 `commands:deploy`。若須回滾且資料庫 schema 與舊版相容，將 `current` 指回上一版後重啟。schema 不相容時，依變更版本的回滾流程恢復備份。
 
@@ -153,7 +153,7 @@ FROM audit_search_sources WHERE turn_id = '<MESSAGE_ID>' ORDER BY sequence, sour
 
 更新前依上節流程停止 Bot 並備份資料庫，再執行 `bun run db:migrate`。腳本按版本執行第 004 號和第 005 號遷移，把舊的訊息快照與稽核負載拆成有型別的欄位，並用原始模型請求和稽核紀錄回填 `turn_log`。舊紀錄缺少的欄位可保留 `NULL`。舊審查拒絕若只有判定，會顯示通用拒絕代碼。版本已套用時，重跑腳本會跳過該版本。
 
-`command_log` 每個 Bot 收到的 slash command 一列，包含 `/install`、`/uninstall` 和 `/usage`。用 `outcome` 和 `result_code` 查詢成功、設定已是所需狀態、權限拒絕、用量為空或執行失敗。安裝指令的 `setting_changed` 與 `installed_after` 分別記錄是否改變設定及執行後的狀態。`occurred_at` 是 Discord 互動時間，`completed_at` 是 Bot 確定處理結果的時間。
+`command_log` 每個 Bot 收到的 slash command 一列，包含 `/install`、`/uninstall`、`/help`、`/author` 和 `/usage`。用 `outcome` 和 `result_code` 查詢成功、設定已是所需狀態、權限拒絕、用量為空或執行失敗。安裝指令的 `setting_changed` 與 `installed_after` 分別記錄是否改變設定及執行後的狀態。`occurred_at` 是 Discord 互動時間，`completed_at` 是 Bot 確定處理結果的時間。
 
 ```sql
 SELECT occurred_at, completed_at, guild_id, channel_id, actor_id, user_nickname,

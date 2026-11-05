@@ -11,6 +11,14 @@ import { observeChannel } from "./gateway.ts";
 
 const ephemeral = { flags: MessageFlags.Ephemeral } as const;
 
+const helpReply = [
+  "我是小千，溫和有禮的聊天 Bot。提及或回覆我就能聊天。",
+  "具備管理頻道權限可用 `/install` 開啟自動回覆，或 `/uninstall` 關閉。",
+  "`/usage` 查詢費用估算（需管理伺服器權限）；`/author` 查看作者網站。",
+  "",
+  "https://ai-discord-bot.gary05cx.com/",
+].join("\n");
+
 function command(action: InstallationAction, description: string) {
   return new SlashCommandBuilder()
     .setName(action)
@@ -27,6 +35,16 @@ export const installationCommands = [
 
 export const commands = [
   ...installationCommands,
+  new SlashCommandBuilder()
+    .setName("help")
+    .setDescription("查看 Bot 簡介與使用方式")
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    .setContexts(InteractionContextType.Guild),
+  new SlashCommandBuilder()
+    .setName("author")
+    .setDescription("查看作者網站")
+    .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+    .setContexts(InteractionContextType.Guild),
   new SlashCommandBuilder()
     .setName("usage")
     .setDescription("查詢小千累積的美元費用估算")
@@ -143,6 +161,10 @@ export function createCommandHandler(
           result = await installation(interaction, commandName);
         } else if (commandName === "usage") {
           result = await usage(interaction);
+        } else if (commandName === "help") {
+          result = { outcome: "succeeded", code: "help_returned", reply: helpReply };
+        } else if (commandName === "author") {
+          result = { outcome: "succeeded", code: "author_returned", reply: "https://gary05cx.com/" };
         } else {
           result = { outcome: "ignored", code: "unsupported_command" };
         }

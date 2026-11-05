@@ -2,6 +2,7 @@
 
 在 Discord 伺服器文字頻道聊天的溫和有禮、語氣柔和的小千。直接提及或回覆 Bot 可以呼叫它。管理員執行 `/install` 後，Bot 也會看同頻道的近期對話，自行決定何時回覆。
 
+- 所有成員可用 `/help` 查看簡介、使用方式及 [Bot 網站](https://ai-discord-bot.gary05cx.com/)，或用 `/author` 取得 [作者網站](https://gary05cx.com/)。
 - 管理員可用 `/uninstall` 將頻道切回提及或回覆 Bot 才觸發的模式。先前的聊天紀錄仍可用於前文。
 - 具備「管理伺服器」權限的成員可用 `/usage` 私下查詢小千在所有伺服器的累積美元費用。使用 Wafer Serverless 時，會按帳戶現行費率估算。
 - 一般頻道使用小千人設，年齡限制頻道對輸入和候選回覆各做一次審查。
@@ -13,7 +14,7 @@
 
 ## 開始使用
 
-先在 PostgreSQL 啟用 `vector`，再把 `.env.example` 複製成 `.env`，填入資料庫、Discord 和 LLM 設定。開發時可在測試伺服器註冊 `/install`、`/uninstall` 和 `/usage`。
+先在 PostgreSQL 啟用 `vector`，再把 `.env.example` 複製成 `.env`，填入資料庫、Discord 和 LLM 設定。開發時可在測試伺服器註冊 `/install`、`/uninstall`、`/help`、`/author` 和 `/usage`。
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
