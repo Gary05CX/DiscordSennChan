@@ -36,4 +36,22 @@ bun run dev
 
 可用 `PEER_MAX_TURNS_PER_HUMAN`（0–3，0 關閉互聊）、`PEER_COOLDOWN_SECONDS`（1–3600）、`PEER_HUMAN_WINDOW_SECONDS`（1–600）調整。真人直接提及或回覆 Bot 仍必須回答；Bot 的提及和回覆都受上述限制，且只在已安裝頻道處理。`Thinking` 佔位會記錄但不觸發，編輯成正式答案後才評估一次。未觸發回覆的真人與白名單 bot 訊息也會保存。
 
-人格仍由 `systemPrompt.md` 和 `system18Prompt.md` 提供。共用程式補上臺灣繁中／香港粵語選擇、發話者辨識和克制互聊的提示。`LLM_MAX_OUTPUT_TOKENS=2048`、`LLM_CONTROL_MAX_TOKENS=512` 分別限制生成與決策／審查／搜尋判斷的輸出，含供應商計算的 reasoning tokens；如使用較高 `LLM_EFFORT` 而經常截斷，請提高對應上限。
+人格仍由 `systemPrompt.md` 和 `system18Prompt.md` 提供。共用程式補上臺灣繁中／香港粵語選擇、發話者辨識和克制互聊的提示。
+
+## 推理與失敗復原
+
+各階段分別控制推理，避免聊天用的高推理設定耗盡插話判斷或審查的輸出額度。以下都是程式自訂預設值；環境變數有設定時會覆寫。
+
+| 階段 | 推理設定 | 每次請求輸出上限 | 逾時上限 |
+| --- | --- | --- | --- |
+| 插話判斷、搜尋許可 | `LLM_CONTROL_EFFORT=none` | `LLM_CONTROL_MAX_TOKENS=1024` | 30 秒 |
+| 輸入、輸出審查 | `LLM_REVIEW_EFFORT=low` | `LLM_REVIEW_MAX_TOKENS=2048` | 60 秒 |
+| 草稿、正式回答 | `LLM_EFFORT=low` | `LLM_MAX_OUTPUT_TOKENS=4096` | `LLM_TIMEOUT_MS=90000`，預設 90 秒 |
+
+`LLM_TIMEOUT_MS` 是各階段的共同逾時天花板，調低時判斷與審查也會跟著調低。Token 上限包含供應商計入的推理與正文。`LLM_EFFORT=high` 只影響草稿與回答，不影響控制或審查。供應商不支援 `reasoning_effort` 時，將對應的 effort 設成 `provider` 以省略該參數。
+
+每階段由 `LLM_MAX_ATTEMPTS` 限制為一至兩次請求，預設兩次。截斷或格式不符時，使用原始前文重新要求簡短的完整 JSON，生成及審查的高推理降為 `low`，插話／搜尋判斷降為 `none`；每次仍遵守原有 token 上限。`429`、`5xx`、逾時和網路故障也最多重試一次，與格式重試共用兩次總額度。`Retry-After` 超過 5 秒時直接記錄失敗，不提早重試或長時間佔住 worker；其他 `4xx` 不重試。
+
+只有草稿或回答可取回輸出開頭已完整閉合、且通過欄位驗證的 JSON 物件，捨棄其後的異常續寫；不補字、不猜測半截 JSON，也不從前置推理文字中擷取。審查、插話與搜尋許可必須正常結束並通過完整 JSON 驗證。復原後的回答仍會經過公開文字清理及 NSFW 輸出審查。
+
+每次模型請求前（包含重試）都重新確認頻道範圍及安裝狀態。所有嘗試的請求、原始回應、推理與用量都保留；`invalid`、`retry`、`recovered` 事件附上原因與次數。HTTP 失敗另保存供應商錯誤正文、request ID 與重試等待時間，`/usage` 會計入每次已回傳的用量。此流程沒有新增對話摘要 compact。

@@ -63,16 +63,16 @@ export class Conversation {
   ): Promise<ConversationResult> {
     if (turn.trigger === "installed" || turn.message.isBot) {
       const choice = await this.model.json("decide", prompt(
-        `${this.prompts.general}\n判斷這則新訊息是否適合由你插話。self.id 是你的 Discord ID，isBot 標示其他機器人。有明確提問、邀請或能提供具體協助時可回覆；旁人之間的對話和單純閒聊通常保持安靜。只叫另一位角色時通常略過；向大家提問時，你與其他角色可各自回應。其他 bot 已有充分回答時，除非有實質補充或修正，否則略過。對 bot 的訊息尤其節制，避免附和、重複答案、互相提問或延長話題。不要為了維持頻道活躍而發言。只輸出 JSON，欄位 action 為 reply 或 skip，reason 為一行簡短的決策原因。`,
+        `${this.prompts.general}\n判斷這則新訊息是否適合由你插話。self.id 是你的 Discord ID，isBot 標示其他機器人。有明確提問、邀請或能提供具體協助時可回覆；旁人之間的對話和單純閒聊通常保持安靜。只叫另一位角色時通常略過；向大家提問時，你與其他角色可各自回應。其他 bot 已有充分回答時，除非有實質補充或修正，否則略過。對 bot 的訊息尤其節制，避免附和、重複答案、互相提問或延長話題。不要為了維持頻道活躍而發言。只輸出 JSON，欄位 action 為 reply 或 skip，reason 為一行簡短的決策原因，最多 60 字。`,
         context,
-      ), decision, audit);
+      ), decision, audit, requireCurrentScope);
       await audit({ stage: "decision", outcome: choice.action, data: { reason: choice.reason } });
       if (choice.action === "skip") return { outcome: "skipped" };
     } else {
       await audit({ stage: "decision", outcome: "required", data: { trigger: turn.trigger } });
     }
     await onReply?.();
-    if (turn.scope.adult && !(await this.allow("input", context, audit))) {
+    if (turn.scope.adult && !(await this.allow("input", context, audit, requireCurrentScope))) {
       return { outcome: "refused", reply: this.prompts.refusal };
     }
 
@@ -92,11 +92,11 @@ export class Conversation {
     if (this.search) {
       const draft = await this.model.json("draft", prompt(`${system}
 若回答需要查證公開資訊，也可改用單一 JSON 欄位 "search_query"，只放簡短的公開主題。
-查詢必須排除 Discord 私人聊天內容、人名等私人識別資料、連結與憑證。`, context), draftAnswer, audit);
+查詢必須排除 Discord 私人聊天內容、人名等私人識別資料、連結與憑證。`, context), draftAnswer, audit, requireCurrentScope);
       if ("final_text" in draft) {
         reply = draft.final_text;
       } else {
-        const evidence = await this.lookup(draft.search_query, audit);
+        const evidence = await this.lookup(draft.search_query, audit, requireCurrentScope);
         if (turn.scope.adult) await requireCurrentScope();
         const sourceCount = evidence.status === "available" ? evidence.sources.length : 0;
         const answerSystem = sourceCount ? `${system}
@@ -104,7 +104,7 @@ export class Conversation {
 回覆正文 "final_text" 不得含序號、來源或引用。` : system;
         const result = await this.model.json<z.infer<typeof sourcedAnswer>>(
           "answer", prompt(answerSystem, { ...context, search: evidence }),
-          sourceCount ? sourcedAnswer : finalAnswer, audit,
+          sourceCount ? sourcedAnswer : finalAnswer, audit, requireCurrentScope,
         );
         if (sourceCount && result.source_indices) {
           const usedIndices = [...new Set(result.source_indices)].filter((index) => index >= 1 && index <= sourceCount);
@@ -113,24 +113,25 @@ export class Conversation {
         reply = result.final_text;
       }
     } else {
-      const result = await this.model.json("answer", prompt(system, context), finalAnswer, audit);
+      const result = await this.model.json("answer", prompt(system, context), finalAnswer, audit, requireCurrentScope);
       reply = result.final_text;
     }
     const candidate = publicReply(reply);
     if (!candidate) throw new ModelError("invalid_public_reply");
     await audit({ stage: "candidate", outcome: "prepared", data: { text: candidate } });
-    if (turn.scope.adult && !(await this.allow("output", { ...context, candidate }, audit))) {
+    if (turn.scope.adult && !(await this.allow("output", { ...context, candidate }, audit, requireCurrentScope))) {
       return { outcome: "refused", reply: this.prompts.refusal };
     }
     return { outcome: "answered", reply: candidate };
   }
 
-  private async allow(stage: "input" | "output", input: unknown, audit: RecordAudit) {
+  private async allow(stage: "input" | "output", input: unknown, audit: RecordAudit,
+    requireCurrentScope: () => Promise<void>) {
     const result = await this.model.json(`filter_${stage}`, prompt(`${this.prompts.filter}
 僅審查此階段的資料（${stage === "input" ? "輸入及前文" : "候選回覆及其語境"}）。
 請輸出 JSON，欄位 "verdict" 在符合上述兒少性化或性剝削的判準時填 "reject"，其餘填 "allow"。
-以 "reason" 寫一行簡短的內部稽核原因，最多 200 字，不逐字引用受審內容。
-固定拒絕文案由程式處理。`, input), verdict, audit);
+以 "reason" 寫一行簡短的內部稽核原因，最多 60 字，不逐字引用受審內容。
+固定拒絕文案由程式處理。`, input), verdict, audit, requireCurrentScope);
     const reason = result.reason ?? (result.verdict === "reject" ? "minor_sexualization_or_exploitation" : undefined);
     await audit({
       stage: `filter_${stage}`, outcome: result.verdict,
@@ -139,7 +140,7 @@ export class Conversation {
     return result.verdict === "allow";
   }
 
-  private async lookup(rawQuery: string, audit: RecordAudit) {
+  private async lookup(rawQuery: string, audit: RecordAudit, requireCurrentScope: () => Promise<void>) {
     const query = publicQuery(rawQuery);
     if (query) {
       let permitted = false;
@@ -147,7 +148,7 @@ export class Conversation {
         const classification = await this.model.json("search_gate", prompt(
           '判斷查詢是否僅含可對公開搜尋引擎傳送的主題。私人聊天引文、個人識別資訊、帳號或憑證均拒絕。只輸出 JSON 欄位 "public" 為 true 或 false。',
           { query },
-        ), publicTopic, audit);
+        ), publicTopic, audit, requireCurrentScope);
         permitted = classification.public;
       } catch (error) {
         if (!(error instanceof ModelError)) throw error;

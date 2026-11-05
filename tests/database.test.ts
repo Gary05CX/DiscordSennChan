@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
-import type { z } from "zod";
+import { z } from "zod";
 import { Conversation, loadPrompts } from "../src/ai/conversation.ts";
-import type { LanguageModel, Prompt, RecordAudit } from "../src/ai/model.ts";
+import { createLanguageModel, type LanguageModel, type Prompt, type RecordAudit } from "../src/ai/model.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { PostgresStore } from "../src/db/store.ts";
 import { Journal } from "../src/logging/journal.ts";
@@ -15,6 +15,51 @@ import { temporaryError, thinkingText, type ChannelObservation, type JournalEntr
 import { botId, initialScope, message, turn, userId } from "./fixtures.ts";
 
 const testUrl = process.env.TEST_DATABASE_URL;
+
+test.skipIf(!testUrl)("model retries retain every raw response and aggregate both attempts into turn_log and usage", async () => {
+  const admin = postgres(testUrl!, { max: 1, onnotice: () => {} });
+  const schema = "retry_" + crypto.randomUUID().replaceAll("-", "");
+  const url = new URL(testUrl!);
+  url.searchParams.set("search_path", `${schema},public`);
+  const store = new PostgresStore(url.href);
+  const apply = (entry: JournalEntry) => store.apply(crypto.randomUUID(), entry);
+  const responses = [
+    { model: "fixture", choices: [{ finish_reason: "length", message: { content: null, reasoning_content: "first reasoning" } }],
+      usage: { prompt_tokens: 100, completion_tokens: 512, completion_tokens_details: { reasoning_tokens: 512 } } },
+    { model: "fixture", choices: [{ finish_reason: "stop", message: { content: '{"final_text":"完整答案"}', reasoning_content: "retry reasoning" } }],
+      usage: { prompt_tokens: 100, completion_tokens: 30, completion_tokens_details: { reasoning_tokens: 0 } } },
+  ];
+  let request = 0;
+  const fetcher = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () =>
+    Response.json(responses[request++]), { preconnect: globalThis.fetch.preconnect }));
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`;
+    await migrate(url.href);
+    const input = message("555000000000000002", "測試重試紀錄");
+    await apply({ kind: "incoming", channel: initialScope, messageId: input.id, message: input, trigger: "mention" });
+    expect((await store.next())?.state).toBe("processing");
+    const result = await createLanguageModel({ baseUrl: "http://provider.test/v1", model: "fixture", effort: "high" })
+      .json("answer", [{ role: "user", content: input.text }], z.object({ final_text: z.string() }).strict(),
+        (event) => apply({ kind: "audit", turnId: input.id, event }));
+    await apply({ kind: "finish", turnId: input.id, outcome: "answered", reply: result.final_text });
+    const [log] = await store.sql`SELECT llm_usage_reports, llm_input_tokens, llm_output_tokens,
+      llm_reasoning_tokens, generation_reasoning, prepared_reply FROM turn_log WHERE message_id = ${input.id}`;
+    expect(log).toMatchObject({ llm_usage_reports: "2", llm_input_tokens: "200", llm_output_tokens: "542",
+      llm_reasoning_tokens: "512", generation_reasoning: ["first reasoning", "retry reasoning"], prepared_reply: "完整答案" });
+    expect(await store.usageTotals("fixture")).toEqual({ matched: 2, uncached: 200, cached: 0, output: 542 });
+    const outcomes = await store.sql`SELECT outcome FROM audit_events
+      WHERE turn_id = ${input.id} AND stage = 'answer' ORDER BY sequence`;
+    expect(outcomes.map((e) => e.outcome)).toEqual(["started", "received", "invalid", "retry", "started", "received"]);
+    expect([...await store.sql`SELECT f.text_value FROM audit_event_fields f JOIN audit_events e ON e.id = f.event_id
+      WHERE e.turn_id = ${input.id} AND e.outcome = 'received' AND f.path = ARRAY['choices','0','message','content']
+      ORDER BY e.sequence`]).toEqual([{ text_value: null }, { text_value: "{\"final_text\":\"完整答案\"}" }]);
+  } finally {
+    fetcher.mockRestore();
+    await store.close();
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`;
+    await admin.end();
+  }
+});
 
 test.skipIf(!testUrl)("PostgreSQL migrations, scoped memory, recovery and journal replay", async () => {
   const admin = postgres(testUrl!, { max: 1, onnotice: () => {} });

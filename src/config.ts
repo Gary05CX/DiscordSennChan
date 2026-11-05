@@ -13,9 +13,20 @@ export interface ModelConfig {
   apiKey?: string;
   model: string;
   effort?: string;
+  controlEffort?: string;
+  reviewEffort?: string;
   maxOutputTokens?: number;
   controlMaxTokens?: number;
+  reviewMaxTokens?: number;
+  requestTimeoutMs?: number;
+  maxAttempts?: number;
 }
+
+export const modelDefaults = {
+  effort: "low", controlEffort: "none", reviewEffort: "low",
+  maxOutputTokens: 4096, controlMaxTokens: 1024, reviewMaxTokens: 2048,
+  requestTimeoutMs: 90_000, maxAttempts: 2,
+} as const;
 
 export interface PeerPolicy {
   ids: string[];
@@ -55,10 +66,19 @@ function readModel(env: NodeJS.ProcessEnv, prefix: "LLM" | "EMBEDDING"): ModelCo
   }
   return { baseUrl, apiKey, model, effort,
     ...(prefix === "LLM" && {
+      effort: effort ?? modelDefaults.effort,
+      controlEffort: optional(env.LLM_CONTROL_EFFORT) ?? modelDefaults.controlEffort,
+      reviewEffort: optional(env.LLM_REVIEW_EFFORT) ?? modelDefaults.reviewEffort,
       maxOutputTokens: setting("LLM_MAX_OUTPUT_TOKENS", z.coerce.number().int().min(128).max(16384),
-        optional(env.LLM_MAX_OUTPUT_TOKENS) ?? "2048"),
+        optional(env.LLM_MAX_OUTPUT_TOKENS) ?? String(modelDefaults.maxOutputTokens)),
       controlMaxTokens: setting("LLM_CONTROL_MAX_TOKENS", z.coerce.number().int().min(128).max(8192),
-        optional(env.LLM_CONTROL_MAX_TOKENS) ?? "512"),
+        optional(env.LLM_CONTROL_MAX_TOKENS) ?? String(modelDefaults.controlMaxTokens)),
+      reviewMaxTokens: setting("LLM_REVIEW_MAX_TOKENS", z.coerce.number().int().min(128).max(8192),
+        optional(env.LLM_REVIEW_MAX_TOKENS) ?? String(modelDefaults.reviewMaxTokens)),
+      requestTimeoutMs: setting("LLM_TIMEOUT_MS", z.coerce.number().int().min(5000).max(300000),
+        optional(env.LLM_TIMEOUT_MS) ?? String(modelDefaults.requestTimeoutMs)),
+      maxAttempts: setting("LLM_MAX_ATTEMPTS", z.coerce.number().int().min(1).max(2),
+        optional(env.LLM_MAX_ATTEMPTS) ?? String(modelDefaults.maxAttempts)),
     }),
   };
 }

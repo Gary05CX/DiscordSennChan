@@ -183,7 +183,7 @@ test("provider outputs remain in audit, and effort is sent only to the chat API"
       z.object({ final_text: z.string() }), audit);
     expect(answer).toEqual({ final_text: "答案" });
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).reasoning_effort).toBe("low");
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).max_tokens).toBe(2048);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).max_tokens).toBe(4096);
     expect(JSON.stringify(events)).toContain("供應商提供的推理");
     expect(JSON.stringify(events)).not.toContain("secret");
     expect(await createEmbedder(config).encode(["問題"], audit)).toEqual([[1, 2]]);
@@ -202,7 +202,10 @@ test("a malformed moderation result is audited and fails closed", async () => {
     const events: Audit[] = [];
     await expect(model.json("filter_input", [], z.object({ verdict: z.enum(["allow", "reject"]) }),
       async (event) => { events.push(event); })).rejects.toThrow(ModelError);
-    expect(events.map(({ outcome }) => outcome)).toEqual(["started", "received", "invalid"]);
+    expect(events.map(({ outcome }) => outcome)).toEqual([
+      "started", "received", "invalid", "retry", "started", "received", "invalid",
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   } finally {
     fetcher.mockRestore();
   }

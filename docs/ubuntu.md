@@ -82,6 +82,8 @@ sudoedit /etc/discordsennchan/bot.env
 
 填寫 `DISCORD_TOKEN`、`DISCORD_TEST_GUILD_ID`、`DATABASE_URL`、模型設定及 `PRIVACY_POLICY_URL`。對 `DATABASE_URL` 內的密碼保留 URI 百分比編碼。單機之外的模型與 PostgreSQL 連線應使用 TLS。
 
+推理控制更新後，既有 `LLM_EFFORT` 只用於聊天生成。請依 [推理與失敗復原](../README.md#推理與失敗復原) 檢查環境檔：建議起始值為 `LLM_CONTROL_EFFORT=none`、`LLM_CONTROL_MAX_TOKENS=1024`、`LLM_REVIEW_EFFORT=low`、`LLM_REVIEW_MAX_TOKENS=2048`、`LLM_MAX_OUTPUT_TOKENS=4096`、`LLM_TIMEOUT_MS=90000`、`LLM_MAX_ATTEMPTS=2`。原本明確填入的 512／2048 不會被程式自動覆寫；審查現在使用獨立的 `LLM_REVIEW_MAX_TOKENS`。供應商不接受推理參數時，將三個 effort 設成 `provider`。這次更新不需要新增資料庫遷移。
+
 ```sh
 run_release() {
   sudo systemd-run --quiet --wait --pipe --collect \

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { ModelConfig } from "../config.ts";
+import { modelDefaults, type ModelConfig } from "../config.ts";
 import type { Audit } from "../types.ts";
 
 export type RecordAudit = (event: Audit) => Promise<void>;
@@ -9,7 +9,7 @@ export type Prompt = { role: "system" | "user"; content: string }[];
 const completion = z.object({
   choices: z.array(z.object({
     finish_reason: z.string().nullish(),
-    message: z.object({ content: z.string() }),
+    message: z.object({ content: z.string().nullish() }),
   })).nonempty(),
 });
 
@@ -19,6 +19,15 @@ const embeddings = z.object({
     embedding: z.array(z.number().finite()).min(1).max(16_000),
   })),
 });
+
+class ProviderError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
+    readonly requestId: string | null,
+    readonly retryAfterMs: number,
+  ) { super(status === 200 ? "provider_invalid_json" : `provider_http_${status}`); }
+}
 
 async function request(
   config: ModelConfig,
@@ -35,11 +44,18 @@ async function request(
     signal: AbortSignal.timeout(timeout),
     redirect: "error",
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`provider_http_${response.status}`);
+  const text = await response.text();
+  let body: unknown = text;
+  let validJson = false;
+  try { body = JSON.parse(text); validJson = true; } catch { /* Audit malformed provider responses too. */ }
+  if (!response.ok || !validJson) {
+    const retryAfter = response.headers.get("retry-after");
+    const seconds = retryAfter === null ? NaN : Number(retryAfter);
+    const retryAfterMs = Number.isFinite(seconds) ? Math.max(0, seconds * 1000) :
+      retryAfter && Number.isFinite(Date.parse(retryAfter)) ? Math.max(0, Date.parse(retryAfter) - Date.now()) : 250;
+    throw new ProviderError(response.status, body, response.headers.get("x-request-id"), retryAfterMs);
   }
-  return response.json();
+  return body;
 }
 
 async function loggedRequest(
@@ -56,47 +72,131 @@ async function loggedRequest(
     raw = await request(config, endpoint, payload, timeout);
   } catch (error) {
     const outcome = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "failed";
-    const code = error instanceof Error && /^provider_http_\d{3}$/.test(error.message)
-      ? error.message : undefined;
-    await audit({ stage, outcome, data: { code } });
-    throw new ModelError(stage);
+    const provider = error instanceof ProviderError ? error : undefined;
+    await audit({ stage, outcome, data: {
+      code: provider?.message,
+      errorName: error instanceof Error ? error.name : undefined,
+      ...(provider && { body: provider.body, requestId: provider.requestId, retryAfterMs: provider.retryAfterMs }),
+    } });
+    throw new ModelError(stage, provider ? provider.status === 200 || provider.status === 429 || provider.status >= 500 :
+      outcome === "timeout" || error instanceof TypeError, provider?.retryAfterMs ?? 250);
   }
   // Keep the provider's returned reasoning, usage and other fields in the audit only.
   await audit({ stage, outcome: "received", data: raw });
   return raw;
 }
 
-export class ModelError extends Error {}
+export class ModelError extends Error {
+  constructor(stage: string, readonly retryable = false, readonly retryAfterMs = 0) { super(stage); }
+}
 
 export interface LanguageModel {
-  json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit): Promise<T>;
+  json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit,
+    beforeRequest?: () => Promise<void>): Promise<T>;
+}
+
+function profile(config: ModelConfig, stage: string) {
+  const timeout = config.requestTimeoutMs ?? modelDefaults.requestTimeoutMs;
+  if (stage === "filter_input" || stage === "filter_output") {
+    return { effort: config.reviewEffort ?? modelDefaults.reviewEffort,
+      tokens: config.reviewMaxTokens ?? modelDefaults.reviewMaxTokens, timeout: Math.min(timeout, 60_000) };
+  }
+  if (stage === "decide" || stage === "search_gate") {
+    return { effort: config.controlEffort ?? modelDefaults.controlEffort,
+      tokens: config.controlMaxTokens ?? modelDefaults.controlMaxTokens, timeout: Math.min(timeout, 30_000) };
+  }
+  return { effort: config.effort ?? modelDefaults.effort,
+    tokens: config.maxOutputTokens ?? modelDefaults.maxOutputTokens, timeout };
+}
+
+// Only consider a complete object at the start; never invent missing braces or scan past reasoning.
+function leadingObject(text: string): string | undefined {
+  const input = text.trimStart();
+  if (!input.startsWith("{")) return;
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const char = input[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === "{") depth++;
+    else if (char === "}" && --depth === 0) return input.slice(0, i + 1);
+  }
+}
+
+function parse<T>(text: string, schema: z.ZodType<T>) {
+  try { return schema.safeParse(JSON.parse(text)); } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
 }
 
 export function createLanguageModel(config: ModelConfig): LanguageModel {
   return {
-    async json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit) {
-      const raw = await loggedRequest(config, "chat/completions", {
-        model: config.model,
-        messages,
-        response_format: { type: "json_object" },
-        stream: false,
-        max_tokens: ["decide", "filter_input", "filter_output", "search_gate"].includes(stage)
-          ? config.controlMaxTokens ?? 512 : config.maxOutputTokens ?? 2048,
-        ...(config.effort && { reasoning_effort: config.effort }),
-      }, 25_000, stage, audit);
-      const parsed = completion.safeParse(raw);
-      if (parsed.success) {
-        const choice = parsed.data.choices[0];
-        if (!choice.finish_reason || choice.finish_reason === "stop") {
-          try {
-            const result = schema.safeParse(JSON.parse(choice.message.content));
-            if (result.success) return result.data;
-          } catch (error) {
-            if (!(error instanceof SyntaxError)) throw error;
+    async json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit,
+      beforeRequest?: () => Promise<void>) {
+      const settings = profile(config, stage);
+      const attempts = Math.min(2, Math.max(1, config.maxAttempts ?? modelDefaults.maxAttempts));
+      let effort = settings.effort;
+      let retryFormat = false;
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        // Scope checks also guard the second paid request, including after an HTTP backoff.
+        await beforeRequest?.();
+        const retryHint = "上次輸出未能通過格式驗證。請重新產生簡短且符合指定欄位的完整 JSON 物件；reason 最多 60 字。物件結束後立即停止，不輸出 Markdown、思考或其他文字。";
+        const input: Prompt = !retryFormat ? messages : messages[0]?.role === "system" ? [
+          { role: "system", content: `${messages[0].content}\n${retryHint}` }, ...messages.slice(1),
+        ] : [{ role: "system", content: retryHint }, ...messages];
+        let raw: unknown;
+        try {
+          raw = await loggedRequest(config, "chat/completions", {
+            model: config.model, messages: input,
+            response_format: { type: "json_object" }, stream: false,
+            max_tokens: settings.tokens,
+            ...(effort !== "provider" && { reasoning_effort: effort }),
+          }, settings.timeout, stage, audit);
+        } catch (error) {
+          if (!(error instanceof ModelError) || !error.retryable || attempt === attempts || error.retryAfterMs > 5000) {
+            throw error;
+          }
+          await audit({ stage, outcome: "retry", data: { attempt: attempt + 1, reason: "transient_provider_failure",
+            delayMs: error.retryAfterMs } });
+          await Bun.sleep(error.retryAfterMs);
+          continue;
+        }
+        const envelope = completion.safeParse(raw);
+        const choice = envelope.success ? envelope.data.choices[0] : undefined;
+        const finish = choice?.finish_reason;
+        const content = choice?.message.content;
+        const normalFinish = !finish || finish === "stop";
+        const result = typeof content === "string" ? parse(content, schema) : undefined;
+        if (normalFinish && result?.success) return result.data;
+
+        // Recover generation only. Moderation, decisions and search permission must finish normally.
+        if ((stage === "answer" || stage === "draft") && (normalFinish || finish === "length") &&
+            typeof content === "string") {
+          const object = leadingObject(content);
+          const recovered = object ? parse(object, schema) : undefined;
+          if (recovered?.success) {
+            await audit({ stage, outcome: "recovered", data: { attempt, finishReason: finish,
+              reason: "complete_json_object", discardedCharacters: content.trimStart().length - object!.length } });
+            return recovered.data;
           }
         }
+
+        const reason = finish === "length" ? "output_limit" : !normalFinish ? "unexpected_finish_reason" :
+          !choice || typeof content !== "string" ? "invalid_envelope" : result ? "schema_mismatch" : "invalid_json";
+        await audit({ stage, outcome: "invalid", data: { attempt, reason, finishReason: finish } });
+        if (attempt === attempts || !normalFinish && finish !== "length") throw new ModelError(stage);
+        // A fresh request lowers expensive reasoning rather than silently exceeding the configured token cap.
+        effort = effort === "provider" || effort === "none" ? effort : "low";
+        if (stage === "decide" || stage === "search_gate") effort = effort === "provider" ? effort : "none";
+        retryFormat = true;
+        await audit({ stage, outcome: "retry", data: { attempt: attempt + 1, reason,
+          maxTokens: settings.tokens, effort } });
       }
-      await audit({ stage, outcome: "invalid" });
       throw new ModelError(stage);
     },
   };
