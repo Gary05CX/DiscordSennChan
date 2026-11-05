@@ -1,1 +1,39 @@
 # DiscordSennChan
+
+在 Discord 伺服器文字頻道聊天的溫和有禮、語氣柔和的小千。直接提及或回覆 Bot 可以呼叫它。管理員執行 `/install` 後，Bot 也會看同頻道的近期對話，自行決定何時回覆。
+
+- 管理員可用 `/uninstall` 將頻道切回提及或回覆 Bot 才觸發的模式。先前的聊天紀錄仍可用於前文。
+- 具備「管理伺服器」權限的成員可用 `/usage` 私下查詢小千在所有伺服器的累積美元費用。使用 Wafer Serverless 時，會按帳戶現行費率估算。
+- 一般頻道使用小千人設，年齡限制頻道對輸入和候選回覆各做一次審查。
+- PostgreSQL 保存對話、實際前文和處理記錄。`turn_log` 每則訊息一列，彙整決策、用量、回覆、來源和工具。可選用 pgvector 語意檢索補充較早的同頻道訊息。
+- `command_log` 每個 slash command 一列，記錄執行者、位置、時間、結果及回覆送達狀態。
+- 網路搜尋使用自架 SearXNG。圖片在本機以 Tesseract 讀取繁中、簡中和英文文字。
+
+預設使用 Wafer `Qwen3.8-27B`，`LLM_EFFORT=none`；可在 `.env` 調整。`/usage` 只加總目前設定的模型用量，並透過 Wafer 模型目錄讀取帳戶現行費率，分開計算一般輸入、快取輸入和輸出；顯示的是美元估算，並非歷史帳單。費率以 [Wafer 官方模型目錄](https://docs.wafer.ai/serverless/models#pricing) 為準。
+
+## 開始使用
+
+先在 PostgreSQL 啟用 `vector`，再把 `.env.example` 複製成 `.env`，填入資料庫、Discord 和 LLM 設定。開發時可在測試伺服器註冊 `/install`、`/uninstall` 和 `/usage`。
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run db:migrate
+bun run commands:deploy --scope guild
+bun run dev
+```
+
+用 `bun run check` 執行型別檢查與測試。要連真實 PostgreSQL 測試，將 `TEST_DATABASE_URL` 指向已啟用 `vector` 的專用測試資料庫，並以可建立 schema 的帳號執行 `bun test`。測試會自行建立及刪除一個臨時 schema。
+
+正式安裝、服務維護和資料清理請見 [Ubuntu 24.04 LTS 部署](docs/ubuntu.md)。
+
+## 多隻 Bot 共用頻道
+
+三隻各自使用獨立的 Discord application、資料庫、環境設定、spool 目錄和 systemd 服務。讓每隻 Bot 在目標頻道各自執行 `/install`（Discord 的指令選單會顯示所屬 application）。各 Bot 獨立判斷是否回答真人，所以同一個問題可以同時由多隻回答，沒有搶答鎖。
+
+在每隻 Bot 的 `PEER_BOT_IDS` 填入另外兩隻的 Discord **使用者 ID**，以逗號分隔。這會讓它們看見彼此的完成回覆作為前文；其他 bot 和 webhook 不會觸發互聊。留空時停用。它們可以共用同一個本機 SearXNG，但不要共用資料庫或 spool。
+
+預設每隻 Bot 在每個頻道、每則真人訊息後，最多**評估一次**其他 Bot 的訊息，頻道內另有 60 秒冷卻，而且 120 秒內必須有真人訊息。略過、失敗和審查拒絕也會消耗該次評估，不會重試燒 token。額度會存在 PostgreSQL，重啟後仍有效；超額時在組前文、embedding、OCR 和 LLM 前直接停止。三隻都使用預設值時，一則真人訊息最多帶來三次普通回覆和三次 bot 互聊評估；評估可能保持沉默。
+
+可用 `PEER_MAX_TURNS_PER_HUMAN`（0–3，0 關閉互聊）、`PEER_COOLDOWN_SECONDS`（1–3600）、`PEER_HUMAN_WINDOW_SECONDS`（1–600）調整。真人直接提及或回覆 Bot 仍必須回答；Bot 的提及和回覆都受上述限制，且只在已安裝頻道處理。`Thinking` 佔位會記錄但不觸發，編輯成正式答案後才評估一次。未觸發回覆的真人與白名單 bot 訊息也會保存。
+
+人格仍由 `systemPrompt.md` 和 `system18Prompt.md` 提供。共用程式補上臺灣繁中／香港粵語選擇、發話者辨識和克制互聊的提示。`LLM_MAX_OUTPUT_TOKENS=2048`、`LLM_CONTROL_MAX_TOKENS=512` 分別限制生成與決策／審查／搜尋判斷的輸出，含供應商計算的 reasoning tokens；如使用較高 `LLM_EFFORT` 而經常截斷，請提高對應上限。
