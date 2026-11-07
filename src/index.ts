@@ -1,14 +1,16 @@
-import { ChannelType, Client, Events, GatewayIntentBits, type Message } from "discord.js";
+import { ChannelType, Client, Events, GatewayIntentBits, Partials, type Message } from "discord.js";
 import { Conversation, loadPrompts } from "./ai/conversation.ts";
 import { createEmbedder, createLanguageModel } from "./ai/model.ts";
 import { readImage } from "./ai/ocr.ts";
 import { createWebSearch } from "./ai/web-search.ts";
-import { ConfigError, loadConfig } from "./config.ts";
-import { PostgresStore } from "./db/store.ts";
+import { ConfigError, loadConfig, loadFileConfig } from "./config.ts";
+import { openStore } from "./db/open.ts";
 import { createCommandHandler, createInstallationHandler, createUsageHandler } from "./discord/commands.ts";
 import { ConversationContext } from "./discord/context.ts";
 import { DiscordGateway, observeChannel } from "./discord/gateway.ts";
 import { createMessageIntake } from "./discord/intake.ts";
+import { createMemoryHandler } from "./discord/memory-command.ts";
+import { createMemoryDmHandler } from "./discord/memory-dm.ts";
 import { ChatWorker } from "./discord/worker.ts";
 import { Journal, JournalError } from "./logging/journal.ts";
 import { thinkingText } from "./types.ts";
@@ -22,12 +24,16 @@ function report(kind: string, error?: unknown) {
 }
 
 async function start() {
-  const config = loadConfig();
+  const fileConfig = await loadFileConfig();
+  const config = loadConfig(process.env, fileConfig);
+  const allowedMemoryUsers = new Set(fileConfig.rememberAllowedUserIds);
   const prompts = await loadPrompts();
-  const store = new PostgresStore(config.databaseUrl);
+  const store = await openStore(config.database);
   const journal = new Journal(config.spoolDir, (id, entry) => store.apply(id, entry));
   const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent,
+      GatewayIntentBits.DirectMessages],
+    partials: [Partials.Channel],
     allowedMentions: { parse: [], repliedUser: false },
     rest: {
       timeout: 10_000,
@@ -45,9 +51,12 @@ async function start() {
   await store.recoverCommands();
   const installed = await store.installed();
   const peers = new Set(config.peers.ids);
+  const embedder = config.embedding && createEmbedder(config.embedding);
   const handleCommand = createCommandHandler(journal,
-    createInstallationHandler(store, installed, config.privacyPolicyUrl), createUsageHandler(store, config.llm));
-  const model = createLanguageModel(config.llm);
+    createInstallationHandler(store, installed, config.privacyPolicyUrl), createUsageHandler(store, config.llmProviders),
+    createMemoryHandler(store, journal, allowedMemoryUsers, embedder));
+  const handleMemoryDm = createMemoryDmHandler(store, journal, allowedMemoryUsers, embedder);
+  const model = createLanguageModel(config.llmProviders, config.failover);
   let accepting = true;
   let stopping = false;
   let workerLoop: Promise<void> | undefined;
@@ -77,9 +86,11 @@ async function start() {
   client.once(Events.ClientReady, (ready) => {
     const discord = new DiscordGateway(ready, peers);
     const context = new ConversationContext(store, discord,
-      config.embedding && createEmbedder(config.embedding), config.ocrEnabled ? readImage : undefined);
+      embedder, config.ocrEnabled ? readImage : undefined,
+      config.memoryMinSimilarity, config.conversation);
     const conversation = new Conversation(model, prompts,
-      config.searxngUrl ? createWebSearch(config.searxngUrl) : undefined);
+      config.searxngUrl ? createWebSearch(config.searxngUrl) : undefined,
+      config.embedding ? context.searchMemory.bind(context) : undefined);
     const worker = new ChatWorker(store, journal, discord, context, conversation, config.peers);
     console.info(JSON.stringify({ kind: "ready", botId: ready.user.id, guilds: ready.guilds.cache.size }));
     workerLoop = (async () => {
@@ -104,11 +115,15 @@ async function start() {
   const intake = createMessageIntake(journal, installed, peers);
   function receive(message: Message, peerFinal = false) {
     if (!accepting || !client.user) return;
+    if (message.channel.type === ChannelType.DM) {
+      track(handleMemoryDm(message), "memory_dm_failed");
+      return;
+    }
     track(intake(message, client.user.id, peerFinal), "message_intake_failed");
   }
   client.on(Events.MessageCreate, (message) => receive(message));
   client.on(Events.MessageUpdate, (_, message) => {
-    // Completed edits are deduplicated in PostgreSQL; later edits cannot open a new turn.
+    // Completed edits are deduplicated in the database; later edits cannot open a new turn.
     if (!message.partial && message.author.bot && peers.has(message.author.id) && message.content !== thinkingText) {
       receive(message, true);
     }

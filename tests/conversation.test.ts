@@ -262,7 +262,7 @@ test("context keeps same-epoch earlier messages and degrades on OCR and embeddin
   expect(saved).toEqual([older.id]);
   expect(result.history.map(({ id }) => id)).toEqual([older.id]);
   expect(result.current.imageText).toBeUndefined();
-  expect(events).toContainEqual({ stage: "memory", outcome: "degraded" });
+  expect(events).toContainEqual({ stage: "memory_index", outcome: "degraded" });
   expect(events).toContainEqual({ stage: "ocr", outcome: "failed", data: { attachmentId: image.id } });
 });
 
@@ -319,6 +319,7 @@ test("corrupted bot messages are excluded from recent context and retrieved memo
   const result = await ctx.build(turn({ message: report }), ignore);
   expect(result.current.text).toBe(malformedReply);
   expect(result.history).toEqual([]);
+  expect(await ctx.searchMemory(turn({ message: report }), result, "過往對話", ignore, ignore)).toBeUndefined();
   expect(saved).toEqual([]);
 });
 

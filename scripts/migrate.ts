@@ -1,5 +1,6 @@
-import { databaseUrl } from "../src/config.ts";
-import { migrate } from "../src/db/migrate.ts";
+import { databaseConfig } from "../src/config.ts";
+import { migrateDatabase } from "../src/db/open.ts";
 
-await migrate(databaseUrl());
-console.log("PostgreSQL migrations applied.");
+const database = databaseConfig();
+await migrateDatabase(database);
+console.log(`${database.driver === "duckdb" ? "DuckDB" : "PostgreSQL"} migrations applied.`);

@@ -3,3 +3,7 @@ node_modules/
 .env.*
 !.env.example
 .state/
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp/
+config.local.json

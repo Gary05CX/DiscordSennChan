@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { modelDefaults, type ModelConfig } from "../config.ts";
+import { failoverDefaults, modelDefaults, type ModelConfig } from "../config.ts";
 import type { Audit } from "../types.ts";
 
 export type RecordAudit = (event: Audit) => Promise<void>;
@@ -29,6 +29,24 @@ class ProviderError extends Error {
   ) { super(status === 200 ? "provider_invalid_json" : `provider_http_${status}`); }
 }
 
+class TransportError extends Error {
+  constructor(readonly original: unknown) { super("provider_transport_failure"); }
+}
+
+const quotaCodes = new Set([
+  "insufficient_quota", "insufficient_balance", "insufficient_credits",
+  "credit_balance_too_low", "quota_exceeded", "billing_hard_limit_reached", "billing_not_active",
+]);
+const policyCodes = new Set(["content_filter", "content_policy_violation", "safety_violation", "policy_violation", "moderation_blocked"]);
+
+function errorCodes(body: unknown): string[] {
+  if (!body || typeof body !== "object") return [];
+  const item = "error" in body ? body.error : body;
+  if (!item || typeof item !== "object") return [];
+  return Object.entries(item).filter(([name, value]) => ["code", "type", "status"].includes(name) &&
+    (typeof value === "string" || typeof value === "number")).map(([, value]) => String(value).toLowerCase());
+}
+
 async function request(
   config: ModelConfig,
   endpoint: string,
@@ -37,23 +55,34 @@ async function request(
 ): Promise<unknown> {
   const headers = new Headers({ "content-type": "application/json" });
   if (config.apiKey) headers.set("authorization", `Bearer ${config.apiKey}`);
-  const response = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/${endpoint}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeout),
-    redirect: "error",
-  });
-  const text = await response.text();
+  const json = JSON.stringify(payload);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/${endpoint}`, {
+      method: "POST",
+      headers,
+      body: json,
+      signal: AbortSignal.timeout(timeout),
+      redirect: "error",
+    });
+    text = await response.text();
+  } catch (error) {
+    throw new TransportError(error);
+  }
   let body: unknown = text;
   let validJson = false;
   try { body = JSON.parse(text); validJson = true; } catch { /* Audit malformed provider responses too. */ }
-  if (!response.ok || !validJson) {
+  const embeddedError = body && typeof body === "object" && "error" in body && body.error &&
+    !("choices" in body || "data" in body);
+  if (!response.ok || !validJson || embeddedError) {
     const retryAfter = response.headers.get("retry-after");
     const seconds = retryAfter === null ? NaN : Number(retryAfter);
-    const retryAfterMs = Number.isFinite(seconds) ? Math.max(0, seconds * 1000) :
-      retryAfter && Number.isFinite(Date.parse(retryAfter)) ? Math.max(0, Date.parse(retryAfter) - Date.now()) : 250;
-    throw new ProviderError(response.status, body, response.headers.get("x-request-id"), retryAfterMs);
+    const retryAfterMs = Math.min(86_400_000, Number.isFinite(seconds) ? Math.max(0, seconds * 1000) :
+      retryAfter && Number.isFinite(Date.parse(retryAfter)) ? Math.max(0, Date.parse(retryAfter) - Date.now()) : 250);
+    const reportedStatus = embeddedError && response.ok ? errorCodes(body).map(Number)
+      .find((code) => Number.isInteger(code) && code >= 400 && code <= 599) : undefined;
+    throw new ProviderError(reportedStatus ?? response.status, body, response.headers.get("x-request-id"), retryAfterMs);
   }
   return body;
 }
@@ -71,15 +100,23 @@ async function loggedRequest(
   try {
     raw = await request(config, endpoint, payload, timeout);
   } catch (error) {
-    const outcome = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "failed";
+    const cause = error instanceof TransportError ? error.original : error;
+    const outcome = cause instanceof Error && cause.name === "TimeoutError" ? "timeout" : "failed";
     const provider = error instanceof ProviderError ? error : undefined;
     await audit({ stage, outcome, data: {
       code: provider?.message,
-      errorName: error instanceof Error ? error.name : undefined,
+      errorName: cause instanceof Error ? cause.name : undefined,
       ...(provider && { body: provider.body, requestId: provider.requestId, retryAfterMs: provider.retryAfterMs }),
     } });
-    throw new ModelError(stage, provider ? provider.status === 200 || provider.status === 429 || provider.status >= 500 :
-      outcome === "timeout" || error instanceof TypeError, provider?.retryAfterMs ?? 250);
+    const status = provider?.status;
+    const codes = errorCodes(provider?.body);
+    const policy = codes.some((code) => policyCodes.has(code));
+    const quota = status === 402 || codes.some((code) => quotaCodes.has(code));
+    const unavailable = status === 401 || status === 404;
+    const transient = status === undefined ? error instanceof TransportError :
+      status === 200 || status === 408 || status === 429 || status >= 500;
+    throw new ModelError(stage, !policy && !quota && transient, provider?.retryAfterMs ?? 250,
+      policy ? undefined : quota ? "quota" : unavailable ? "unavailable" : transient ? "transient" : undefined);
   }
   // Keep the provider's returned reasoning, usage and other fields in the audit only.
   await audit({ stage, outcome: "received", data: raw });
@@ -87,7 +124,8 @@ async function loggedRequest(
 }
 
 export class ModelError extends Error {
-  constructor(stage: string, readonly retryable = false, readonly retryAfterMs = 0) { super(stage); }
+  constructor(stage: string, readonly retryable = false, readonly retryAfterMs = 0,
+    readonly failover?: "quota" | "unavailable" | "transient" | "format") { super(stage); }
 }
 
 export interface LanguageModel {
@@ -134,7 +172,7 @@ function parse<T>(text: string, schema: z.ZodType<T>) {
   }
 }
 
-export function createLanguageModel(config: ModelConfig): LanguageModel {
+function createSingleModel(config: ModelConfig): LanguageModel {
   return {
     async json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit,
       beforeRequest?: () => Promise<void>) {
@@ -153,8 +191,8 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
         try {
           raw = await loggedRequest(config, "chat/completions", {
             model: config.model, messages: input,
-            response_format: { type: "json_object" }, stream: false,
-            max_tokens: settings.tokens,
+            ...(config.jsonMode !== false && { response_format: { type: "json_object" } }), stream: false,
+            [config.tokenParameter ?? "max_tokens"]: settings.tokens,
             ...(effort !== "provider" && { reasoning_effort: effort }),
           }, settings.timeout, stage, audit);
         } catch (error) {
@@ -189,7 +227,8 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
         const reason = finish === "length" ? "output_limit" : !normalFinish ? "unexpected_finish_reason" :
           !choice || typeof content !== "string" ? "invalid_envelope" : result ? "schema_mismatch" : "invalid_json";
         await audit({ stage, outcome: "invalid", data: { attempt, reason, finishReason: finish } });
-        if (attempt === attempts || !normalFinish && finish !== "length") throw new ModelError(stage);
+        if (!normalFinish && finish !== "length") throw new ModelError(stage);
+        if (attempt === attempts) throw new ModelError(stage, false, 0, "format");
         // A fresh request lowers expensive reasoning rather than silently exceeding the configured token cap.
         effort = effort === "provider" || effort === "none" ? effort : "low";
         if (stage === "decide" || stage === "search_gate") effort = effort === "provider" ? effort : "none";
@@ -198,6 +237,44 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
           maxTokens: settings.tokens, effort } });
       }
       throw new ModelError(stage);
+    },
+  };
+}
+
+export function createLanguageModel(config: ModelConfig | ModelConfig[], policy = failoverDefaults): LanguageModel {
+  const routes = (Array.isArray(config) ? config : [config]).map((entry) => ({
+    id: entry.routeId, requestedModel: entry.model, model: createSingleModel(entry), availableAt: 0, reason: undefined as ModelError["failover"],
+  }));
+  if (!routes.length) throw new Error("Configure at least one language model");
+  return {
+    async json<T>(stage: string, messages: Prompt, schema: z.ZodType<T>, audit: RecordAudit,
+      beforeRequest?: () => Promise<void>): Promise<T> {
+      let lastError: ModelError | undefined;
+      for (const route of routes) {
+        if (routes.length > 1 && route.availableAt > Date.now()) {
+          await audit({ stage, outcome: "provider_skipped", routeId: route.id, data: {
+            reason: route.reason, availableAt: new Date(route.availableAt).toISOString(),
+          } });
+          continue;
+        }
+        const routeAudit: RecordAudit = route.id ? (event) => audit({ ...event, routeId: route.id, requestedModel: route.requestedModel }) : audit;
+        try {
+          return await route.model.json(stage, messages, schema, routeAudit, beforeRequest);
+        } catch (error) {
+          if (routes.length === 1 || !(error instanceof ModelError) || !error.failover) throw error;
+          lastError = error;
+          route.reason = error.failover;
+          // A bad answer does not mean this provider is unavailable for other stages.
+          route.availableAt = error.failover === "format" ? 0 : Date.now() + Math.max(error.retryAfterMs,
+            1000 * (error.failover === "quota" || error.failover === "unavailable" ?
+              policy.quotaCooldownSeconds : policy.failureCooldownSeconds));
+          await routeAudit({ stage, outcome: "provider_unavailable", data: {
+            reason: error.failover,
+            ...(route.availableAt && { availableAt: new Date(route.availableAt).toISOString() }),
+          } });
+        }
+      }
+      throw lastError ?? new ModelError(stage);
     },
   };
 }

@@ -1,7 +1,7 @@
 import { ModelError, type RecordAudit } from "../ai/model.ts";
 import type { PeerPolicy } from "../config.ts";
 import type { Conversation } from "../ai/conversation.ts";
-import type { PostgresStore } from "../db/store.ts";
+import type { Store } from "../db/store.ts";
 import { JournalError, type Journal } from "../logging/journal.ts";
 import { temporaryError, thinkingText, type Turn } from "../types.ts";
 import type { ConversationContext } from "./context.ts";
@@ -16,8 +16,8 @@ class ScopeChanged extends Error {}
 
 export class ChatWorker {
   constructor(
-    private readonly store: Pick<PostgresStore, "next" | "startSending" | "channelMatches"> &
-      Partial<Pick<PostgresStore, "claimPeerTurn">>,
+    private readonly store: Pick<Store, "next" | "startSending" | "channelMatches"> &
+      Partial<Pick<Store, "claimPeerTurn">>,
     private readonly journal: Pick<Journal, "commit">,
     private readonly discord: Pick<DiscordGateway, "inspect" | "send" | "edit" | "findThinking" | "discardThinking">,
     private readonly context: Pick<ConversationContext, "build">,

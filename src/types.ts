@@ -49,6 +49,8 @@ export interface Turn {
 }
 
 export interface Audit {
+  routeId?: string;
+  requestedModel?: string;
   stage: string;
   outcome: string;
   data?: unknown;
@@ -64,6 +66,7 @@ export interface CommandInvocation {
   userNickname: string;
   commandName: string;
   occurredAt: string;
+  inputText?: string;
 }
 
 export interface CommandResult {
@@ -80,6 +83,7 @@ export type JournalEntry =
   | { kind: "command_received"; invocation: CommandInvocation }
   | { kind: "command_result"; interactionId: string; completedAt: string; result: CommandResult }
   | { kind: "command_reply"; interactionId: string; status: CommandReplyStatus }
+  | { kind: "command_audit"; interactionId: string; event: Audit }
   | {
       kind: "incoming";
       channel: ChannelObservation;

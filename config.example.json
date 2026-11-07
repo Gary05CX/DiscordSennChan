@@ -1,0 +1,20 @@
+{
+  "rememberAllowedUserIds": [],
+  "llmProviders": [],
+  "modelDefaults": {
+    "maxOutputTokens": 4096,
+    "controlMaxTokens": 1024,
+    "reviewMaxTokens": 2048,
+    "requestTimeoutMs": 90000,
+    "maxAttempts": 2
+  },
+  "failover": {
+    "quotaCooldownSeconds": 300,
+    "failureCooldownSeconds": 30
+  },
+  "conversation": {
+    "historyMessages": 20,
+    "memoryResults": 5,
+    "ocrAttachments": 2
+  }
+}

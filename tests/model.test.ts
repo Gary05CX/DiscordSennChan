@@ -24,7 +24,7 @@ async function withProvider(run: (harness: {
   calls: Record<string, unknown>[];
   audit: (event: Audit) => Promise<void>;
 }) => Promise<void>, respond: (payload: Record<string, unknown>, call: number, init: RequestInit) => Promise<Response>,
-settings = config) {
+settings: ModelConfig | ModelConfig[] = config) {
   const calls: Record<string, unknown>[] = [];
   const events: Audit[] = [];
   const mock = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_: unknown, init?: RequestInit) => {
@@ -41,10 +41,10 @@ settings = config) {
 test("configuration separates reasoning for controls, review and generation even with legacy high effort", () => {
   const env = { LLM_BASE_URL: config.baseUrl, LLM_MODEL: config.model, LLM_EFFORT: "high",
     DISCORD_TOKEN: "fixture", DATABASE_URL: "postgres://fixture@localhost/fixture" };
-  expect(loadConfig(env).llm).toMatchObject({ effort: "high", controlEffort: "none", reviewEffort: "low",
+  expect(loadConfig(env).llmProviders[0]).toMatchObject({ effort: "high", controlEffort: "none", reviewEffort: "low",
     maxOutputTokens: 4096, controlMaxTokens: 1024, reviewMaxTokens: 2048, maxAttempts: 2, requestTimeoutMs: 90_000 });
   expect(loadConfig({ ...env, LLM_CONTROL_MAX_TOKENS: "512", LLM_REVIEW_MAX_TOKENS: "3072",
-    LLM_MAX_ATTEMPTS: "1", LLM_CONTROL_EFFORT: "provider" }).llm)
+    LLM_MAX_ATTEMPTS: "1", LLM_CONTROL_EFFORT: "provider" }).llmProviders[0])
     .toMatchObject({ controlMaxTokens: 512, reviewMaxTokens: 3072, maxAttempts: 1, controlEffort: "provider" });
   for (const invalid of [{ LLM_MAX_ATTEMPTS: "3" }, { LLM_REVIEW_MAX_TOKENS: "0" }, { LLM_TIMEOUT_MS: "1" }]) {
     expect(() => loadConfig({ ...env, ...invalid })).toThrow();
@@ -220,4 +220,87 @@ test("request timeout is audited and retried at most once", async () => {
   }, async (_, __, init) => new Promise<Response>((_, reject) => {
     init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
   }), { ...config, requestTimeoutMs: 1 });
+});
+
+const primary = { ...config, routeId: "primary", model: "model-a", maxAttempts: 2 };
+const backup = { ...config, routeId: "backup", model: "model-b", apiKey: "backup-secret",
+  baseUrl: "https://backup.test/v1", effort: "provider", tokenParameter: "max_completion_tokens" as const, jsonMode: false };
+
+test.each([402, 429, 200])("quota failure (HTTP %s) goes straight to the backup, then probes the primary after cooldown", async (status) => {
+  const start = Date.now();
+  const now = spyOn(Date, "now").mockReturnValue(start);
+  try {
+    await withProvider(async ({ model, calls, events, audit }) => {
+      let checked = 0;
+      const check = async () => { checked++; };
+      await model.json("answer", input, answer, audit, check);
+      await model.json("draft", input, answer, audit, check);
+      expect(calls.map((p) => p.model)).toEqual(["model-a", "model-b", "model-b"]);
+      expect(calls[1]).toMatchObject({ max_completion_tokens: 4096 });
+      expect(calls[1]).not.toHaveProperty("reasoning_effort");
+      expect(calls[1]).not.toHaveProperty("response_format");
+      expect(checked).toBe(3);
+      expect(events).toContainEqual(expect.objectContaining({ routeId: "primary", outcome: "provider_unavailable",
+        data: expect.objectContaining({ reason: "quota" }) }));
+      expect(events).toContainEqual(expect.objectContaining({ routeId: "primary", outcome: "provider_skipped" }));
+      expect(events).toContainEqual(expect.objectContaining({ routeId: "backup", requestedModel: "model-b", outcome: "received" }));
+      expect(JSON.stringify(events)).not.toContain(backup.apiKey);
+      now.mockReturnValue(start + 301_000);
+      await model.json("answer", input, answer, audit, check);
+      expect(calls.at(-1)?.model).toBe("model-a");
+    }, async (payload, call, init) => {
+      expect(new Headers(init.headers).get("authorization")).toBe(
+        `Bearer ${payload.model === "model-a" ? config.apiKey : backup.apiKey}`);
+      if (call === 1) return Response.json({ error: { code: status === 402 ? "402" : "insufficient_quota" } }, { status });
+      return Response.json(completion('{"final_text":"完成"}'));
+    }, [primary, backup]);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("outage fallback respects Retry-After, with no requests when every route is cooling down", async () => {
+  await withProvider(async ({ model, audit, calls }) => {
+    await expect(model.json("answer", input, answer, audit)).rejects.toBeInstanceOf(ModelError);
+    await expect(model.json("decide", input, answer, audit)).rejects.toBeInstanceOf(ModelError);
+    expect(calls.map((p) => p.model)).toEqual(["model-a", "model-b"]);
+  }, async () => new Response("outage", { status: 503, headers: { "retry-after": "120" } }), [primary, backup]);
+});
+
+test("a scope change prevents the paid fallback request", async () => {
+  const expired = new Error("scope expired");
+  await withProvider(async ({ model, audit, calls }) => {
+    let checked = false;
+    await expect(model.json("answer", input, answer, audit, async () => {
+      if (checked) throw expired;
+      checked = true;
+    })).rejects.toBe(expired);
+    expect(calls).toHaveLength(1);
+  }, async () => new Response("balance exhausted", { status: 402 }), [primary, backup]);
+});
+
+test("provider policy blocks and valid review rejections never try the backup", async () => {
+  for (const response of [
+    () => Response.json({ error: { code: "content_policy_violation" } }, { status: 403 }),
+    () => Response.json(completion(null, "content_filter")),
+  ]) {
+    await withProvider(async ({ model, audit, calls }) => {
+      await expect(model.json("filter_input", input, review, audit)).rejects.toBeInstanceOf(ModelError);
+      expect(calls).toHaveLength(1);
+    }, async () => response(), [primary, backup]);
+  }
+  await withProvider(async ({ model, audit, calls }) => {
+    expect(await model.json("filter_input", input, review, audit)).toEqual({ verdict: "reject" });
+    expect(calls).toHaveLength(1);
+  }, async () => Response.json(completion('{"verdict":"reject"}')), [primary, backup]);
+});
+
+test("Bun transport errors reported as plain Error can fall back", async () => {
+  await withProvider(async ({ model, calls, audit }) => {
+    expect(await model.json("answer", input, answer, audit)).toEqual({ final_text: "完成" });
+    expect(calls.map((p) => p.model)).toEqual(["model-a", "model-b"]);
+  }, async (payload) => {
+    if (payload.model === "model-a") throw Object.assign(new Error("Failed to open socket"), { code: "FailedToOpenSocket" });
+    return Response.json(completion('{"final_text":"完成"}'));
+  }, [{ ...primary, maxAttempts: 1 }, backup]);
 });
