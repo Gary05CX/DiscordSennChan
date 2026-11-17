@@ -10,11 +10,10 @@ Type=simple
 User=sennchan
 Group=sennchan
 WorkingDirectory=/opt/discordsennchan/current
-EnvironmentFile=/etc/discordsennchan/bot.env
 Environment=NODE_ENV=production
+EnvironmentFile=/etc/discordsennchan/bot.env
 Environment=SPOOL_DIR=/var/lib/discordsennchan/inbox
-Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=/var/cache/discordsennchan
-ExecStart=/usr/local/bin/bun src/index.ts
+ExecStart=/opt/discordsennchan/current/bin/discord-bot run
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=35s

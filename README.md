@@ -15,20 +15,20 @@
 
 ## 開始使用
 
-安裝 Bun 後，先將 `.env.example` 複製成 `.env`，填寫 Discord Token、測試伺服器 ID 和模型設定。選 `LLM_PROVIDER` 即可套用 API 位址；新安裝預設用 DuckDB，首次啟動會自動建立資料庫。
+解壓這隻 Bot 的 Go 發行包，進入含有 `bot-profile` 和三份人設的目錄。首次安裝才複製 `.env.example`，填寫 Discord Token、測試伺服器 ID 和模型設定。選 `LLM_PROVIDER` 即可套用 API 位址。新安裝預設用 DuckDB，首次啟動會自動建立資料庫。
 
 ```sh
 cp .env.example .env
-bun install --frozen-lockfile --ignore-scripts
-# 先填寫 .env，再執行以下指令。
-bun run config:check
-bun run commands:deploy --scope guild
-bun run start
+# 填寫 .env 後執行。Windows PowerShell 使用 .\bin\discord-bot.exe。
+./bin/discord-bot config check
+./bin/discord-bot commands deploy --scope guild --dry-run
+./bin/discord-bot commands deploy --scope guild
+./bin/discord-bot run
 ```
 
-[安裝與設定](docs/configuration.md)列出供應商預設、備援設定、可調整的 JSON 參數，以及 PostgreSQL 的選用方式。[Ubuntu 部署](docs/ubuntu.md)說明 systemd、備份及資料維護。
+[安裝與設定](docs/configuration.md)包含下載驗證、Go 建置、指令註冊和移除，以及模型、DuckDB 和 PostgreSQL 設定。[Ubuntu 部署](docs/ubuntu.md)涵蓋 systemd、備份、遷移及回滾。保留的 Bun 原始碼與 `deploy/systemd.bun.service` 可用於回滾和未驗證的 DuckDB 平台。
 
-`bun run check` 執行型別檢查和測試，包含本機 DuckDB。要額外驗證 PostgreSQL，將 `TEST_DATABASE_URL` 指向已啟用 `vector` 的測試資料庫。測試帳號需要建立 schema 的權限，測試結束會移除臨時 schema。
+每隻 Bot 的 `BOT_MAX_CONCURRENT_TURNS` 預設為 `8`，允許 `1–8`。獨立問題可以同時處理，各自回覆原訊息。同一人在同頻道的請求及明確引用未完成回答的追問依序處理。部署時從 `2` 開始量測，逐步提高。設定為 `1` 可使用舊版的處理順序。
 
 ## 按需查詢向量記憶
 
@@ -64,7 +64,7 @@ DM 匯入的資料是這隻 Bot 的共用知識，可供它在不同伺服器及
 
 完整輸入保存在 `command_log.input_text`；embedding 請求、回應、用量與寫入結果，以 `audit_events.command_interaction_id` 連到指令。普通 DM 匯入使用 `dm:訊息ID` 作為紀錄 ID。重複的 interaction 或 DM 訊息不會重複入庫。清理指令紀錄時也要處理該次手動資料、指令稽核，以及其他對話採用過的副本。請依[資料維護](docs/ubuntu.md#5-稽核與資料維護)操作。
 
-部署時先執行 `bun run db:migrate` 更新資料庫，填好 `config.json`，並執行 `bun run commands:deploy --scope global` 後重啟。若原先另有 guild 指令，也在原範圍重跑 `bun run commands:deploy --scope guild` 以清除舊的權限限制。DM 斜線指令需要 global 註冊；直接貼文字的 DM 匯入不依賴斜線指令註冊。[Discord 指令使用情境](https://docs.discord.com/developers/interactions/application-commands#interaction-contexts)
+部署時依資料庫版本決定是否執行 `./bin/discord-bot db migrate`，填好 `config.json`，並執行 `./bin/discord-bot commands deploy --scope global`。若原先另有 guild 指令，也在原範圍重新註冊所需指令。DM 斜線指令需要 global 註冊；直接貼文字的 DM 匯入不依賴斜線指令註冊。[Discord 指令使用情境](https://docs.discord.com/developers/interactions/application-commands#interaction-contexts)
 
 ## 多隻 Bot 共用頻道
 

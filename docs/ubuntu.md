@@ -2,9 +2,9 @@
 
 以單一 systemd 服務部署。Bot 透過 Discord Gateway 與 REST 對外連線。PostgreSQL 和 SearXNG 在同一台主機部署時，將兩者綁在本機。將資料庫目錄、Bot 的 StateDirectory 及備份放在有靜態加密的儲存空間，例如 LUKS 或雲端加密磁碟。
 
-## 1. 準備 Bun 與選用套件
+## 1. 準備 Go 發行包與選用套件
 
-安裝 [Bun 1.3.3 或以上](https://bun.sh/docs/installation)到 `/usr/local/bin/bun`。新安裝預設使用 DuckDB，無須安裝資料庫服務，直接到第 2 節即可。若需 OCR，安裝以下套件並設 `OCR_ENABLED=true`：
+依[安裝與設定](configuration.md)取得並驗證對應的 Go 發行包。已使用 PostgreSQL 的 Ubuntu 主機可使用 `postgres` 包。新安裝選含 DuckDB 的包時無須安裝資料庫服務。若需 OCR，安裝以下套件並設 `OCR_ENABLED=true`：
 
 ```sh
 sudo apt update
@@ -45,7 +45,7 @@ psql -X -h 127.0.0.1 -U sennchan -d discordsennchan -W -c "SELECT '[1,0]'::vecto
 
 `config.json` 的 `rememberAllowedUserIds` 是可寫入參考資料的 Discord user ID 字串清單，預設空清單，不依賴 Discord 管理權限。修改後重啟服務。白名單使用者可直接把文字 DM 給 Bot，或在 Bot DM 使用 `/remember content:參考資料`。DM 匯入是這隻 Bot 在各伺服器、頻道回答時可檢索的共用知識；頻道內 `/remember` 匯入的資料仍維持原有的頻道與年齡限制範圍。每次最多 6000 字元，自動分段後寫入。
 
-既有 PostgreSQL 安裝更新時須執行 `bun run db:migrate`。DM 的 `/remember` 須註冊 global 指令；原本有 guild 註冊時也要在原範圍重跑，以清除舊的 Manage Channels 限制。直接貼文字的 DM 匯入不依賴指令註冊。
+既有 PostgreSQL 安裝先用發行包的 `sql/postgres-preflight.sql` 檢查版本，缺少遷移時才執行 `discord-bot db migrate`。DM 的 `/remember` 須註冊 global 指令；原本有 guild 註冊時也要在原範圍重跑，以清除舊的 Manage Channels 限制。直接貼文字的 DM 匯入不依賴指令註冊。
 
 ## 3. 自架 SearXNG（選用）
 
@@ -75,25 +75,30 @@ Bot 環境設定填入 `SEARXNG_URL=http://127.0.0.1:8888`。留空時仍可聊�
 
 ## 4. 啟動服務
 
-將專案 release 放進 `/opt/discordsennchan/releases/RELEASE_ID`，保留三份 Markdown 提示詞。專用帳號只需讀取 release 和相依套件。
+先在下載目錄解壓縮已驗證的 ZIP。把下列 `FILE.zip` 換成實際檔名。每個版本各用一個目錄，保留三份 Markdown 提示詞。專用帳號讀取 release，並對自己的狀態目錄有寫入權限。
 
 ```sh
 getent passwd sennchan >/dev/null || \
   sudo useradd --system --user-group --home-dir /var/lib/discordsennchan --shell /usr/sbin/nologin sennchan
 sudo install -d -m 0700 /etc/discordsennchan
-release=/opt/discordsennchan/releases/RELEASE_ID
+archive=FILE.zip
+release=/opt/discordsennchan/releases/${archive%.zip}
+work=$(mktemp -d)
+unzip -q "$archive" -d "$work"
+test ! -e "$release" && sudo install -d -m 0755 "$release" && \
+  sudo cp -R "$work/${archive%.zip}/." "$release/"
 cd "$release"
-/usr/local/bin/bun install --frozen-lockfile --ignore-scripts
-/usr/local/bin/bun run check
+test -x bin/discord-bot
+./bin/discord-bot version
 
 sudo test -e /etc/discordsennchan/bot.env || \
   sudo install -o root -g root -m 0600 .env.example /etc/discordsennchan/bot.env
 sudoedit /etc/discordsennchan/bot.env
 # 選用：需要備援或調整進階參數時先建立 JSON。
-test -e config.json || cp config.example.json config.json
+test -e config.json || sudo install -o root -g sennchan -m 0640 config.example.json config.json
 ```
 
-在 `config.json` 的 `rememberAllowedUserIds` 填入要授權的 user ID 字串；留空代表沒有人可以寫入。每次更新 release 時保留這份設定檔，再重啟服務。
+在 `config.json` 的 `rememberAllowedUserIds` 填入要授權的 user ID 字串；留空代表沒有人可以寫入。更新 release 時，把舊版的 `config.json` 和你修改過的三份提示詞複製到新目錄，核對服務帳號有讀取權限。
 
 在環境檔填入 `DISCORD_TOKEN`、`DISCORD_TEST_GUILD_ID`、模型設定及自己的 `PRIVACY_POLICY_URL`。DuckDB 預設放在 `/var/lib/discordsennchan/bot.duckdb`。若自訂 `SPOOL_DIR` 或 `DUCKDB_PATH`，兩者都要放在服務可寫入的狀態目錄，並使用絕對路徑。用 PostgreSQL 時填 `DATABASE_DRIVER=postgres` 和 `DATABASE_URL`，密碼中的特殊字元需百分比編碼。單機之外的模型與 PostgreSQL 連線應使用 TLS。
 
@@ -103,14 +108,15 @@ run_release() {
     -p User=sennchan -p Group=sennchan -p UMask=0077 \
     -p StateDirectory=discordsennchan -p CacheDirectory=discordsennchan \
     -p EnvironmentFile=/etc/discordsennchan/bot.env \
-    --setenv=SPOOL_DIR=/var/lib/discordsennchan/inbox \
+    --setenv=NODE_ENV=production --setenv=SPOOL_DIR=/var/lib/discordsennchan/inbox \
     -p "WorkingDirectory=$release" \
-    -- /usr/local/bin/bun "$@"
+    -- "$release/bin/discord-bot" "$@"
 }
-run_release run config:check
-run_release run db:migrate
-run_release run commands:deploy --scope guild --dry-run
-run_release run commands:deploy --scope guild
+run_release config check
+# 新 PostgreSQL 或確認缺少 schema 版本時才執行：
+# run_release db migrate
+run_release commands deploy --scope guild --dry-run
+run_release commands deploy --scope guild
 
 sudo ln -sfnT "$release" /opt/discordsennchan/current
 sudo install -m 0644 "$release/deploy/systemd.service" /etc/systemd/system/discordsennchan.service
@@ -121,13 +127,19 @@ sudo systemctl status discordsennchan --no-pager
 sudo journalctl -u discordsennchan -n 50 --no-pager
 ```
 
-在測試伺服器驗收後，可執行 `run_release run commands:deploy --scope global`。以一般成員和具備「管理頻道」權限的成員分別測試 `/install` 與 `/uninstall`。重複執行兩個指令，確認每次都有稽核紀錄。以一般成員測試 `/help` 的簡介及最下方網站連結，並確認 `/author` 僅回覆 `https://gary05cx.com/`。執行 `/uninstall` 後，確認頻道回到提及或 Reply 才觸發的模式。另測試多人前文與靜默判斷、繁中和粵語回覆、OCR、搜尋，以及年齡限制頻道的審查。使用測試模型或無害的預設拒絕樣本來核對審查與逾時路徑。
+在測試伺服器驗收後，可執行 `run_release commands deploy --scope global`。以一般成員和具備「管理頻道」權限的成員分別測試 `/install` 與 `/uninstall`。重複執行兩個指令，確認每次都有稽核紀錄。以一般成員測試 `/help` 的簡介及最下方網站連結，並確認 `/author` 僅回覆 `https://gary05cx.com/`。執行 `/uninstall` 後，確認頻道回到提及或 Reply 才觸發的模式。另測試多人前文與靜默判斷、繁中和粵語回覆、OCR、搜尋，以及年齡限制頻道的審查。使用測試模型或無害的預設拒絕樣本來核對審查與逾時路徑。
 
-更新時先準備新 release，執行型別檢查與測試，停止 Bot、備份資料庫與佇列、遷移後再切換 `current` 並啟動。新增指令時，請在已使用的註冊範圍重跑 `commands:deploy`。若須回滾且資料庫 schema 與舊版相容，將 `current` 指回上一版後重啟。schema 不相容時，依變更版本的回滾流程恢復備份。
+### 升級至 Go 與回滾
+
+1. 核對執行檔版本、`bot-profile`、設定與校驗碼。保存現有 `current` 指向、systemd unit 和兩個註冊範圍的 `commands list`。同一 token 只啟動一個版本。
+2. 停止舊版。備份 PostgreSQL 或 DuckDB、inbox、環境檔、`config.json` 與人設。先在備份副本驗證 Bun 與 Go 可以彼此讀取。
+3. PostgreSQL 可用 `psql -X -v ON_ERROR_STOP=1 -f sql/postgres-preflight.sql`，在連線參數內選定目標 DB。版本為 001–010 時直接沿用資料庫。若缺版本，先在副本驗證，再用 `run_release db migrate` 套用已附的 SQL。切換前執行 `run_release db replay-journal`。已入庫未完成的工作會由 Go 恢復。
+4. 設 `BOT_MAX_CONCURRENT_TURNS=2`，切換 `current` 和 Go unit，執行 `systemctl daemon-reload` 並啟動。觀察 RAM、CPU、排隊、送達、逾時和 HTTP 429，確認有資源餘量後才試 4 和 8。核對既有指令及其權限，需要時在原範圍執行 `run_release commands deploy`。移除測試指令請依[設定手冊](configuration.md#註冊列出和移除-discord-指令)預覽後按 ID 執行。
+5. 回滾時先停 Go。以 Go CLI 重播 inbox，保留切換後的新資料。把 `current` 指回已驗證、支援現有 schema 的 Bun release，安裝先前保存的 unit 或 `deploy/systemd.bun.service`，再執行 `systemctl daemon-reload` 並啟動。若註冊曾更動，依保存的各範圍清單恢復所需指令。資料本身受損才用備份還原，並先保存現場副本。
 
 ## 5. 稽核與資料維護
 
-多 Bot 的設定與額度請見 [README](../README.md#多隻-bot-共用頻道)。更新到支援互聊的版本時，先停止服務、備份並執行 `db:migrate`；第 007 號遷移新增發話者 bot 標記、佔位完成狀態和持久額度。請在 BigFatFish、Kurone、SennChan 三個資料庫分別執行遷移。既有 `.env` 可新增 `PEER_BOT_IDS` 和各項額度；留空的白名單維持不互聊。
+多 Bot 的設定與額度請見 [README](../README.md#多隻-bot-共用頻道)。第 007 號遷移新增發話者 bot 標記、佔位完成狀態和持久額度。若資料庫缺少此版本，依上面的升級步驟補齊；版本已到 010 可直接沿用。既有 `.env` 可設定 `PEER_BOT_IDS` 和各項額度，白名單留空時不啟用互聊。
 
 `messages.author_is_bot` 區分真人與 bot。`peer_turn_claims` 保存每次獲准評估的真人訊息 ID 與時間；`audit_events` 的 `peer_gate` 會記錄放行或略過原因，例如 `peer_turn_limit`、`peer_cooldown`、`peer_no_recent_human`。限制會先於任何付費模型呼叫，略過結果也會保存至 `turn_log`。清理資料時亦要移除對應的額度紀錄。
 
@@ -168,7 +180,7 @@ SELECT source_index, title, url, snippet, model_reported_used
 FROM audit_search_sources WHERE turn_id = '<MESSAGE_ID>' ORDER BY sequence, source_index;
 ```
 
-更新前依上節流程停止 Bot 並備份資料庫，再執行 `bun run db:migrate`。腳本按版本執行第 004 號和第 005 號遷移，把舊的訊息快照與稽核負載拆成有型別的欄位，並用原始模型請求和稽核紀錄回填 `turn_log`。舊紀錄缺少的欄位可保留 `NULL`。舊審查拒絕若只有判定，會顯示通用拒絕代碼。版本已套用時，重跑腳本會跳過該版本。
+更新前依上節流程停止 Bot 並備份資料庫，再執行 `discord-bot db migrate`。腳本按版本執行第 004 號和第 005 號遷移，把舊的訊息快照與稽核負載拆成有型別的欄位，並用原始模型請求和稽核紀錄回填 `turn_log`。舊紀錄缺少的欄位可保留 `NULL`。舊審查拒絕若只有判定，會顯示通用拒絕代碼。版本已套用時，重跑腳本會跳過該版本。
 
 `command_log` 每個 Bot 收到的 slash command 一列，包含 `/install`、`/uninstall`、`/help`、`/author`、`/usage` 和 `/remember`。用 `outcome` 和 `result_code` 查詢成功、設定已是所需狀態、權限拒絕、用量為空或執行失敗。安裝指令的 `setting_changed` 與 `installed_after` 分別記錄是否改變設定及執行後的狀態。`occurred_at` 是 Discord 互動時間，`completed_at` 是 Bot 確定處理結果的時間。
 
@@ -192,7 +204,7 @@ LIMIT 50;
 
 ```sh
 sudo systemctl stop discordsennchan
-run_release run db:replay-journal
+run_release db replay-journal
 ```
 
 依使用者 ID、訊息 ID 或指令互動 ID 核對 `messages`、`audit_events` 和 `command_log`，確認要清除的頻道。以下 PostgreSQL 做法會移除該頻道所有對話與稽核，包含其他人的對話及引用的前文。請在交易內先驗證頻道 ID 和影響範圍。刪除 `channels` 也會移除 `/install` 設定。
@@ -231,6 +243,20 @@ COMMIT;
 ```
 
 若只清理一筆 DuckDB 的手動資料，以 `interaction_id` 定位，再依序清理相關的 `audit_event_fields`、`audit_events`、`manual_memories` 和 `command_log`。依同一刪除請求處理已發到 Discord 的回覆及加密備份，並記下備份還原時必須重套的刪除。確認待刪歷史訊息已在 Discord 上刪除，或維持 Bot 對該頻道的讀取停用，避免按需讀取時重新匯入。更新或停用第三方受託服務時，依隱私政策處理其留存資料。
+
+### PostgreSQL 備份與還原
+
+使用目標資料庫的帳號與連線設定，將 dump 寫入私有目錄。連線密碼使用互動輸入或權限為 0600 的 `.pgpass`。以下範例先還原到新的隔離資料庫，再檢查版本和資料量。
+
+```sh
+umask 077
+pg_dump -h db.example.internal -p 5432 -U bot_role -d bot_db -Fc -f bot-before-go.dump
+createdb -h db.example.internal -p 5432 -U restore_role bot_restore_check
+pg_restore --exit-on-error --single-transaction -h db.example.internal -p 5432 \
+  -U restore_role -d bot_restore_check bot-before-go.dump
+psql -X -h db.example.internal -p 5432 -U restore_role -d bot_restore_check \
+  -v ON_ERROR_STOP=1 -f sql/postgres-preflight.sql
+```
 
 ### DuckDB 備份
 

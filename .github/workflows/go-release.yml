@@ -1,0 +1,21 @@
+name: Build Go release packages
+on:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Exact Go core commit from DiscordBigFatFish
+        required: true
+        type: string
+      release_tag:
+        description: Existing tag at the selected commit, or leave blank to build artifacts only
+        type: string
+permissions:
+  contents: write
+jobs:
+  packages:
+    uses: Gary05CX/DiscordBigFatFish/.github/workflows/go-release.yml@main
+    with:
+      core_ref: ${{ inputs.core_ref }}
+      release_tag: ${{ inputs.release_tag }}
+    secrets:
+      CORE_READ_TOKEN: ${{ secrets.CORE_READ_TOKEN }}

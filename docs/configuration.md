@@ -2,27 +2,49 @@
 
 ## 第一次啟動
 
-1. 安裝 [Bun 1.3.3 或以上](https://bun.sh/docs/installation)。為這隻 Bot 在 Discord Developer Portal 建立 application，開啟 **Message Content Intent**，用 `bot`、`applications.commands` scopes 邀請到測試伺服器，授予檢視頻道、讀取訊息歷史及傳送訊息的權限。
-2. 執行 `cp .env.example .env`。填寫 `DISCORD_TOKEN`、`DISCORD_TEST_GUILD_ID`、`LLM_PROVIDER`、`LLM_MODEL`，以及所選 API 的金鑰。使用自架相容 API 時，可以直接填 `LLM_BASE_URL`。本機服務無金鑰時可留空。
-3. 執行下列指令。在測試頻道提及 Bot，即可確認它能回覆；需要自動聊天時再執行 `/install`。
+1. 取得這隻 Bot 和你的 OS／CPU 相符的 ZIP 與同名 `.zip.sha256`。Ubuntu 用 `sha256sum -c <檔名>.zip.sha256`。macOS 用 `shasum -a 256 -c <檔名>.zip.sha256`。Windows 用 `Get-FileHash -Algorithm SHA256 <檔名>.zip` 並比對檔內的雜湊。預設選含 DuckDB 的包。已有 PostgreSQL 的 Ubuntu 主機可選 `postgres` 包。
+2. 為這隻 Bot 在 Discord Developer Portal 建立 application，開啟 **Message Content Intent**，用 `bot`、`applications.commands` scopes 邀請到測試伺服器，授予 View Channel、Read Message History、Send Messages。
+3. 在解壓後的目錄複製 `.env.example` 成 `.env`，填寫 `DISCORD_TOKEN`、`DISCORD_APPLICATION_ID`、`DISCORD_TEST_GUILD_ID`、模型及 API 金鑰。已有安裝時保留原設定和三份人設。可使用 `BOT_CONFIG_PATH` 指向保留的 JSON 設定。指令在包含 `bot-profile` 和人設的目錄執行。
 
 ```sh
-bun install --frozen-lockfile --ignore-scripts
-bun run config:check
-bun run commands:deploy --scope guild
-bun run start
+./bin/discord-bot version
+./bin/discord-bot config check
+./bin/discord-bot commands deploy --scope guild --dry-run
+./bin/discord-bot commands deploy --scope guild
+./bin/discord-bot run
 ```
 
-`config:check` 驗證環境變數和 JSON、列出資料庫類型和模型名稱，不連線，也不顯示金鑰。正式部署可改用 `bun run commands:deploy --scope global`。Ubuntu 的服務與備份見 [部署手冊](ubuntu.md)。
+Windows PowerShell 用 `.\bin\discord-bot.exe` 代替 `./bin/discord-bot`。Go 已建置於發行包，執行時不需安裝 Go。 `config check` 離線驗證環境變數、JSON 和人設，列出資料庫、模型與並行設定，不顯示金鑰。用一般成員測 `/help` 和 `/usage`，再提及 Bot。需要自動聊天時由具備管理頻道權限的成員使用 `/install`。
+
+### 從原始碼建置
+
+共用核心在 `DiscordBigFatFish`。取用同一個固定 commit，安裝 Go 1.27.3。DuckDB build 需要 C/C++ 編譯器（Ubuntu 的 `build-essential`、macOS 的 Xcode Command Line Tools、Windows AMD64 的 MSYS2 UCRT64 GCC）。從核心 checkout 執行：
+
+```sh
+mkdir -p bin
+CGO_ENABLED=1 go build -trimpath -o bin/discord-bot ./cmd/discord-bot
+# Ubuntu 已有 PostgreSQL 時可改用較小的純 Go 版本
+CGO_ENABLED=0 go build -trimpath -tags postgresonly -o bin/discord-bot ./cmd/discord-bot
+```
+
+Windows 在設好 UCRT64 GCC 的 shell 執行第一個 build，輸出為 `bin/discord-bot.exe`。把編好的檔放進目標 Bot 的 `bin/`，再從該 Bot 目錄執行。維護者可用核心的 `deploy/package-go.py --profile-tree <Bot checkout> --binary <執行檔> --target <OS-架構> --kind <duckdb 或 postgres> --version <核心版本> --output dist` 封裝。三個 repo 的 **Build Go release packages** workflow 會建置各平台的 ZIP 和 SHA-256。只需要測試檔時留空 `release_tag`。填入目前 profile commit 已有的 tag，會覆核七個發行包的 SHA-256 並建立該 repo 的草稿 release，再由維護者發布。くろね和小千 workflow 輸入同一個核心 commit，私有核心 repo 須允許 reusable workflow 存取，並設定僅有讀取權限的 `CORE_READ_TOKEN`。
+
+Windows Arm64 或 musl Linux 仍可使用保留的 Bun 版本。用 Bun 1.3.3 執行 `bun install --frozen-lockfile --ignore-scripts`、`bun run config:check`、`bun run commands:deploy --scope guild` 和 `bun run start`。切換時請先停止原來的程序。
+
+### 註冊、列出和移除 Discord 指令
+
+- 正式註冊使用 `./bin/discord-bot commands deploy --scope global`，包括支援 Bot DM 的 `/remember`。Guild scope 僅用於指定的伺服器，可用 `--guild-id ID` 覆蓋測試 ID。切換版本時維持既有註冊範圍，註冊會逐條更新本 Bot 的六個同名指令。
+- 使用 `./bin/discord-bot commands list --scope guild`（或 `--scope global`）取得 ID。執行 `./bin/discord-bot commands delete --scope guild --id ID` 預覽，核對 application、伺服器及名稱後才加 `--apply`。全域指令改用 `--scope global`。
+- 刪除註冊會從 Discord 指令選單移除該項。要關閉特定頻道的自動回覆，用 `/uninstall`。資料刪除另依 [Ubuntu 資料維護](ubuntu.md#5-稽核與資料維護)執行。
 
 ## 選擇資料庫
 
 | 選項 | 設定 | 使用方式 |
 | --- | --- | --- |
-| DuckDB（新安裝預設） | 不需設定，或設 `DATABASE_DRIVER=duckdb`；`DUCKDB_PATH` 可自訂 | 首次啟動自動建立並遷移資料庫。預設 `.state/bot.duckdb`，或放在自訂 `SPOOL_DIR` 的上一層 |
-| PostgreSQL + pgvector | 設 `DATABASE_DRIVER=postgres` 和 `DATABASE_URL` | 在目標 DB 執行 `CREATE EXTENSION IF NOT EXISTS vector;`，再執行 `bun run db:migrate` |
+| DuckDB（新安裝預設） | 不需設定，或設 `DATABASE_DRIVER=duckdb`；`DUCKDB_PATH` 可自訂 | 首次啟動自動建立並遷移資料庫。預設 `.state/bot.duckdb`，或放在自訂 `SPOOL_DIR` 的上一層。路徑可含空格與中文。檔名使用不含問號及百分號的形式。 |
+| PostgreSQL + pgvector | 設 `DATABASE_DRIVER=postgres` 和 `DATABASE_URL` | 在目標 DB 執行 `CREATE EXTENSION IF NOT EXISTS vector;`，再執行 `./bin/discord-bot db migrate` |
 
-原有安裝若已填 `DATABASE_URL` 且未指定 driver，仍用 PostgreSQL。更新時先備份，停止 Bot，再執行 `bun run db:migrate`。切換 driver 會使用另一個資料庫，現有紀錄不會自動搬移。
+原有安裝若已填 `DATABASE_URL` 且未指定 driver，仍用 PostgreSQL。升級前先備份並停止 Bot。已套用 001–010 的 PostgreSQL 沿用原資料庫，只有缺少版本時執行 `./bin/discord-bot db migrate`。切換 driver 會使用另一個資料庫，現有紀錄不會自動搬移。
 
 DuckDB 可保存對話、指令、稽核、用量及向量記憶，不需另裝資料庫或向量 extension。每個檔案只供一個 Bot 程序使用。多隻 Bot 要用不同的資料庫和佇列目錄；需讓多個程序存取同一資料庫時用 PostgreSQL。DuckDB 檔案應放在本機磁碟和只允許 Bot 帳號存取的目錄，停機後備份或使用 CLI 查閱。
 
@@ -52,7 +74,7 @@ DuckDB 可保存對話、指令、稽核、用量及向量記憶，不需另裝�
 
 ## 設定備用供應商與參數
 
-Bot 預設讀專案內的 `config.json`。可從 [config.example.json](../config.example.json) 複製，也可用 `BOT_CONFIG_PATH` 指向自訂檔案，例如 `config.local.json`。金鑰只放在環境變數或 `.env`；`apiKeyEnv` 只接受變數名稱。修改後執行 `bun run config:check`，再重啟 Bot。
+Bot 預設讀專案內的 `config.json`。可從 [config.example.json](../config.example.json) 複製，也可用 `BOT_CONFIG_PATH` 指向自訂檔案，例如 `config.local.json`。金鑰只放在環境變數或 `.env`；`apiKeyEnv` 只接受變數名稱。修改後執行 `./bin/discord-bot config check`，再重啟 Bot。
 
 ```json
 {
