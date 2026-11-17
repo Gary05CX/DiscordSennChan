@@ -18,7 +18,7 @@ Windows PowerShell 用 `.\bin\discord-bot.exe` 代替 `./bin/discord-bot`。Go �
 
 ### 從原始碼建置
 
-共用核心在 `DiscordBigFatFish`。取用同一個固定 commit，安裝 Go 1.27.3。DuckDB build 需要 C/C++ 編譯器（Ubuntu 的 `build-essential`、macOS 的 Xcode Command Line Tools、Windows AMD64 的 MSYS2 UCRT64 GCC）。從核心 checkout 執行：
+在此 repo 目錄建置，Go 版本以 `go.mod` 為準。DuckDB 版需要 C/C++ 編譯器（Ubuntu 的 `build-essential`、macOS 的 Xcode Command Line Tools、Windows AMD64 的 MSYS2 UCRT64 GCC）。
 
 ```sh
 mkdir -p bin
@@ -27,7 +27,7 @@ CGO_ENABLED=1 go build -trimpath -o bin/discord-bot ./cmd/discord-bot
 CGO_ENABLED=0 go build -trimpath -tags postgresonly -o bin/discord-bot ./cmd/discord-bot
 ```
 
-Windows 在設好 UCRT64 GCC 的 shell 執行第一個 build，輸出為 `bin/discord-bot.exe`。把編好的檔放進目標 Bot 的 `bin/`，再從該 Bot 目錄執行。維護者可用核心的 `deploy/package-go.py --profile-tree <Bot checkout> --binary <執行檔> --target <OS-架構> --kind <duckdb 或 postgres> --version <核心版本> --output dist` 封裝。三個 repo 的 **Build Go release packages** workflow 會建置各平台的 ZIP 和 SHA-256。只需要測試檔時留空 `release_tag`。填入目前 profile commit 已有的 tag，會覆核七個發行包的 SHA-256 並建立該 repo 的草稿 release，再由維護者發布。くろね和小千 workflow 輸入同一個核心 commit，私有核心 repo 須允許 reusable workflow 存取，並設定僅有讀取權限的 `CORE_READ_TOKEN`。
+Windows 在設好 UCRT64 GCC 的 shell 執行第一個 build，輸出為 `bin/discord-bot.exe`。維護者可用 `python3 deploy/package-go.py --binary bin/discord-bot --target <OS-架構> --kind <duckdb 或 postgres> --version <版本> --output dist` 打包。**Build Go release packages** workflow 會從目前 repo 建置 ZIP 和 SHA-256。留空 `release_tag` 時只產生 workflow artifacts。填入指向所選 commit 的既有 tag 時，workflow 會驗證七個發行包並建立草稿 release。
 
 Windows Arm64 或使用 musl 的 Linux 可從原始碼建置 `postgresonly` 版本，並設定 PostgreSQL。
 

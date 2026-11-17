@@ -1,0 +1,325 @@
+[
+  {
+    "calls": [
+      {
+        "stage": "answer",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ]
+        },
+        "systemSHA256": "16104af97d4e1d285d4deee95f10bb71f2d6938d7716eb177740988a60ffbc48"
+      }
+    ],
+    "events": [
+      {
+        "stage": "decision",
+        "outcome": "required",
+        "data": {
+          "trigger": "mention"
+        }
+      },
+      {
+        "stage": "candidate",
+        "outcome": "prepared",
+        "data": {
+          "text": "公開答案"
+        }
+      }
+    ],
+    "outcome": "answered",
+    "reply": "公開答案"
+  },
+  {
+    "calls": [
+      {
+        "stage": "decide",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ]
+        },
+        "systemSHA256": "9c1835b308f65e487b358222e4ba3e9bfc7ba010b8478b59895f960a043ecb58"
+      }
+    ],
+    "events": [
+      {
+        "stage": "decision",
+        "outcome": "skip",
+        "data": {
+          "reason": "等候"
+        }
+      }
+    ],
+    "outcome": "skipped"
+  },
+  {
+    "calls": [
+      {
+        "stage": "filter_input",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ]
+        },
+        "systemSHA256": "3e58a11395369a260067122b2fb792a40f83c9431a14a76f944d471dd3270896"
+      },
+      {
+        "stage": "answer",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ]
+        },
+        "systemSHA256": "0f931f22394646d97929e3829b7bb1eae4e19f4a68ad9d7abb18692baae66faa"
+      },
+      {
+        "stage": "filter_output",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ],
+          "candidate": "公開答案"
+        },
+        "systemSHA256": "79c1b4fa0e6869019ebf57f1d5a4dbe941338b93faff7e0db6bd74bcc450b568"
+      }
+    ],
+    "events": [
+      {
+        "stage": "decision",
+        "outcome": "required",
+        "data": {
+          "trigger": "reply"
+        }
+      },
+      {
+        "stage": "filter_input",
+        "outcome": "allow"
+      },
+      {
+        "stage": "candidate",
+        "outcome": "prepared",
+        "data": {
+          "text": "公開答案"
+        }
+      },
+      {
+        "stage": "filter_output",
+        "outcome": "reject",
+        "data": {
+          "reason": "minor_sexualization_or_exploitation"
+        }
+      }
+    ],
+    "outcome": "refused",
+    "reply": "這個要求無法處理。"
+  },
+  {
+    "calls": [
+      {
+        "stage": "draft",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ]
+        },
+        "systemSHA256": "4d38eab0491e0b96a2899666d484572dbefe161719f208280eaaae2bb17f98aa"
+      },
+      {
+        "stage": "search_gate",
+        "input": {
+          "query": "香港天氣"
+        },
+        "systemSHA256": "67181458ffe53f8b479399452e3ba7dd2a268e58ac80ff655a4eb6eb15f884a0"
+      },
+      {
+        "stage": "answer",
+        "input": {
+          "self": {
+            "id": "20"
+          },
+          "current": {
+            "id": "600",
+            "referenceId": "500",
+            "author": "小魚",
+            "authorId": "40",
+            "isBot": false,
+            "role": "user",
+            "text": "你知唔知今日點樣？",
+            "imageText": "附圖文字",
+            "attachmentCount": 1
+          },
+          "history": [
+            {
+              "id": "500",
+              "referenceId": null,
+              "author": "bot",
+              "authorId": "20",
+              "isBot": true,
+              "role": "assistant",
+              "text": "前文"
+            }
+          ],
+          "search": {
+            "status": "unavailable"
+          }
+        },
+        "systemSHA256": "16104af97d4e1d285d4deee95f10bb71f2d6938d7716eb177740988a60ffbc48"
+      }
+    ],
+    "events": [
+      {
+        "stage": "decision",
+        "outcome": "required",
+        "data": {
+          "trigger": "mention"
+        }
+      },
+      {
+        "stage": "web_search",
+        "outcome": "blocked"
+      },
+      {
+        "stage": "candidate",
+        "outcome": "prepared",
+        "data": {
+          "text": "公開答案"
+        }
+      }
+    ],
+    "outcome": "answered",
+    "reply": "公開答案"
+  }
+]

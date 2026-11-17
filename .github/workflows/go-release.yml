@@ -2,20 +2,107 @@ name: Build Go release packages
 on:
   workflow_dispatch:
     inputs:
-      core_ref:
-        description: Exact Go core commit from DiscordBigFatFish
-        required: true
-        type: string
       release_tag:
         description: Existing tag at the selected commit, or leave blank to build artifacts only
         type: string
 permissions:
-  contents: write
+  contents: read
 jobs:
   packages:
-    uses: Gary05CX/DiscordBigFatFish/.github/workflows/go-release.yml@main
-    with:
-      core_ref: ${{ inputs.core_ref }}
-      release_tag: ${{ inputs.release_tag }}
-    secrets:
-      CORE_READ_TOKEN: ${{ secrets.CORE_READ_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-amd64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: macos-15-intel
+            target: darwin-amd64
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: windows-2025
+            target: windows-amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package Linux and macOS releases
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          revision=$(git rev-parse --short=12 HEAD)
+          CGO_ENABLED=1 go test ./...
+          CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$revision" -o "$RUNNER_TEMP/discord-bot" ./cmd/discord-bot
+          "$RUNNER_TEMP/discord-bot" version
+          "$RUNNER_TEMP/discord-bot" commands deploy --scope global --dry-run
+          python deploy/package-go.py --binary "$RUNNER_TEMP/discord-bot" \
+            --target "$TARGET" --kind duckdb --version "$revision" --output dist
+          if [ "$RUNNER_OS" = Linux ]; then
+            CGO_ENABLED=0 go build -trimpath -tags postgresonly -ldflags "-X main.version=$revision" -o "$RUNNER_TEMP/discord-bot-pg" ./cmd/discord-bot
+            "$RUNNER_TEMP/discord-bot-pg" version
+            python deploy/package-go.py --binary "$RUNNER_TEMP/discord-bot-pg" \
+              --target "$TARGET" --kind postgres --version "$revision" --output dist
+          fi
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          CGO_ENABLED: '1'
+          CC: gcc
+          CXX: g++
+        run: |
+          set -eu
+          revision=$(git rev-parse --short=12 HEAD)
+          go test ./...
+          go build -trimpath -ldflags "-X main.version=$revision -extldflags=-static" -o discord-bot.exe ./cmd/discord-bot
+          ./discord-bot.exe version
+          ./discord-bot.exe commands deploy --scope global --dry-run
+          python deploy/package-go.py --binary discord-bot.exe \
+            --target windows-amd64 --kind duckdb --version "$revision" --output dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+  draft-release:
+    if: inputs.release_tag != ''
+    needs: packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Attach verified archives to a draft
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]]
+          tag_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          [[ "$tag_commit" == "$GITHUB_SHA" ]]
+          checksums=(*.zip.sha256)
+          archives=(*.zip)
+          [[ "${#checksums[@]}" -eq 7 && "${#archives[@]}" -eq 7 ]]
+          sha256sum -c -- "${checksums[@]}"
+          gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes -- "${archives[@]}" "${checksums[@]}"
