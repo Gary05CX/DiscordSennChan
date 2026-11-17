@@ -16,7 +16,7 @@ const helpReply = [
   "我是小千，溫和有禮的聊天 Bot。提及或回覆我就能聊天。",
   "具備管理頻道權限可用 `/install` 開啟自動回覆，或 `/uninstall` 關閉。",
   "白名單使用者可用 `/remember content:資料` 寫入參考資料，也可在 DM 直接貼上共用資料。",
-  "`/usage` 查詢模型用量及費用估算（需管理伺服器權限）；`/author` 查看作者網站。",
+  "`/usage` 私下查詢模型用量及費用估算。`/author` 查看作者網站。",
   "",
   "https://ai-discord-bot.gary05cx.com/",
 ].join("\n");
@@ -58,7 +58,7 @@ export const commands = [
   new SlashCommandBuilder()
     .setName("usage")
     .setDescription("查詢小千累積的美元費用估算")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setDefaultMemberPermissions(null)
     .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
     .setContexts(InteractionContextType.Guild),
 ];
@@ -66,10 +66,8 @@ export const commands = [
 export function createUsageHandler(store: Pick<Store, "usageTotals">, models: ModelConfig | ModelConfig[]) {
   const routes = Array.isArray(models) ? models : [models];
   return async (interaction: ChatInputCommandInteraction): Promise<CommandResult> => {
-    const inGuild = interaction.inGuild();
-    if (!inGuild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      return { outcome: "denied", code: inGuild ? "missing_manage_guild" : "guild_required",
-        reply: "請由具備管理伺服器權限的成員執行。" };
+    if (!interaction.inGuild()) {
+      return { outcome: "denied", code: "guild_required", reply: "請在伺服器內執行 `/usage`。" };
     }
 
     await interaction.deferReply(ephemeral);

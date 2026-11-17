@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { ChannelType, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField,
+import { ChannelType, InteractionContextType, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField,
   type ChatInputCommandInteraction, type Message } from "discord.js";
 import { commands, createCommandHandler, createInstallationHandler, createUsageHandler, installationCommands } from "../src/discord/commands.ts";
 import { messageTrigger } from "../src/discord/gateway.ts";
@@ -69,9 +69,12 @@ test("install and uninstall require Manage Channels and apply state in interacti
   });
 });
 
-test("usage replies privately and estimates uncached, cached, and output token costs", async () => {
+test("usage privately estimates token costs for ordinary server members", async () => {
   const model = "DeepSeek-V4.1-Flash";
-  expect(commands.find((command) => command.name === "usage")?.toJSON().default_member_permissions).toBe("32");
+  expect(commands.find((command) => command.name === "usage")?.toJSON()).toMatchObject({
+    default_member_permissions: null,
+    contexts: [InteractionContextType.Guild],
+  });
   const queries: string[] = [];
   const usage = createUsageHandler({
     async usageTotals(model) {
@@ -85,15 +88,15 @@ test("usage replies privately and estimates uncached, cached, and output token c
   const replies: string[] = [];
   const interaction = {
     commandName: "usage",
-    guildId: initialScope.guildId,
+    guildId: initialScope.guildId as string | null,
     channelId: initialScope.channelId,
     createdAt: new Date(initialScope.observedAt),
     user: { id: userId, displayName: "Discord 名稱" },
     member: null,
     inGuild: () => true,
     memberPermissions: new PermissionsBitField(),
-    reply: async ({ content, flags }: { content: string; flags: MessageFlags }) => {
-      expect(flags).toBe(MessageFlags.Ephemeral);
+    reply: async ({ content, flags }: { content: string; flags?: MessageFlags }) => {
+      expect(flags).toBeUndefined();
       replies.push(content);
     },
     deferred: false,
@@ -106,10 +109,10 @@ test("usage replies privately and estimates uncached, cached, and output token c
   let interactionNumber = 0;
   const call = (input = interaction) =>
     handler({ ...input, id: String(++interactionNumber) } as unknown as ChatInputCommandInteraction);
-  await call();
+  await call({ ...interaction, guildId: null, inGuild: () => false });
   expect(queries).toEqual([]);
-  expect(replies.at(-1)).toContain("管理伺服器");
-  interaction.memberPermissions = new PermissionsBitField(PermissionFlagsBits.ManageGuild);
+  expect(audit[1]).toMatchObject({ kind: "command_result", result: { outcome: "denied", code: "guild_required" } });
+  expect(replies.at(-1)).toContain("請在伺服器內執行");
 
   const fetcher = spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: [
     { id: "another-model" },
