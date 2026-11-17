@@ -29,7 +29,7 @@ CGO_ENABLED=0 go build -trimpath -tags postgresonly -o bin/discord-bot ./cmd/dis
 
 Windows 在設好 UCRT64 GCC 的 shell 執行第一個 build，輸出為 `bin/discord-bot.exe`。把編好的檔放進目標 Bot 的 `bin/`，再從該 Bot 目錄執行。維護者可用核心的 `deploy/package-go.py --profile-tree <Bot checkout> --binary <執行檔> --target <OS-架構> --kind <duckdb 或 postgres> --version <核心版本> --output dist` 封裝。三個 repo 的 **Build Go release packages** workflow 會建置各平台的 ZIP 和 SHA-256。只需要測試檔時留空 `release_tag`。填入目前 profile commit 已有的 tag，會覆核七個發行包的 SHA-256 並建立該 repo 的草稿 release，再由維護者發布。くろね和小千 workflow 輸入同一個核心 commit，私有核心 repo 須允許 reusable workflow 存取，並設定僅有讀取權限的 `CORE_READ_TOKEN`。
 
-Windows Arm64 或 musl Linux 仍可使用保留的 Bun 版本。用 Bun 1.3.3 執行 `bun install --frozen-lockfile --ignore-scripts`、`bun run config:check`、`bun run commands:deploy --scope guild` 和 `bun run start`。切換時請先停止原來的程序。
+Windows Arm64 或使用 musl 的 Linux 可從原始碼建置 `postgresonly` 版本，並設定 PostgreSQL。
 
 ### 註冊、列出和移除 Discord 指令
 

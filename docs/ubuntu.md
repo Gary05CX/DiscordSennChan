@@ -132,10 +132,10 @@ sudo journalctl -u discordsennchan -n 50 --no-pager
 ### 升級至 Go 與回滾
 
 1. 核對執行檔版本、`bot-profile`、設定與校驗碼。保存現有 `current` 指向、systemd unit 和兩個註冊範圍的 `commands list`。同一 token 只啟動一個版本。
-2. 停止舊版。備份 PostgreSQL 或 DuckDB、inbox、環境檔、`config.json` 與人設。先在備份副本驗證 Bun 與 Go 可以彼此讀取。
+2. 停止舊版。備份 PostgreSQL 或 DuckDB、inbox、環境檔、`config.json` 與人設。先在備份副本驗證新版能讀取資料並重播 spool。
 3. PostgreSQL 可用 `psql -X -v ON_ERROR_STOP=1 -f sql/postgres-preflight.sql`，在連線參數內選定目標 DB。版本為 001–010 時直接沿用資料庫。若缺版本，先在副本驗證，再用 `run_release db migrate` 套用已附的 SQL。切換前執行 `run_release db replay-journal`。已入庫未完成的工作會由 Go 恢復。
 4. 設 `BOT_MAX_CONCURRENT_TURNS=2`，切換 `current` 和 Go unit，執行 `systemctl daemon-reload` 並啟動。觀察 RAM、CPU、排隊、送達、逾時和 HTTP 429，確認有資源餘量後才試 4 和 8。核對既有指令及其權限，需要時在原範圍執行 `run_release commands deploy`。移除測試指令請依[設定手冊](configuration.md#註冊列出和移除-discord-指令)預覽後按 ID 執行。
-5. 回滾時先停 Go。以 Go CLI 重播 inbox，保留切換後的新資料。把 `current` 指回已驗證、支援現有 schema 的 Bun release，安裝先前保存的 unit 或 `deploy/systemd.bun.service`，再執行 `systemctl daemon-reload` 並啟動。若註冊曾更動，依保存的各範圍清單恢復所需指令。資料本身受損才用備份還原，並先保存現場副本。
+5. 回滾時先停 Go。以 Go CLI 重播 inbox，保留切換後的新資料。將 `current` 指回先前驗證過的 Git 版本，安裝該版本的 `deploy/systemd.service`。若要回到 Bun 版，可從 Git 取出 `3a99244`，依該 commit 的 README 準備依賴並驗證 schema。再執行 `systemctl daemon-reload` 並啟動。若註冊曾更動，依保存的各範圍清單恢復所需指令。資料本身受損才用備份還原，並先保存現場副本。
 
 ## 5. 稽核與資料維護
 

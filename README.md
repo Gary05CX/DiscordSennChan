@@ -2,6 +2,8 @@
 
 在 Discord 伺服器文字頻道聊天的溫和有禮、語氣柔和的小千。直接提及或回覆 Bot 可以呼叫它。管理員執行 `/install` 後，Bot 也會看同頻道的近期對話，自行決定何時回覆。
 
+這隻 Bot 使用大肥魚 repo 的共用 Go／Disgo 程式，並從此 repo 讀取人設與設定。 [共用 Go 核心](https://github.com/Gary05CX/DiscordBigFatFish)
+
 - 所有成員可用 `/help` 查看簡介、使用方式及 [Bot 網站](https://ai-discord-bot.gary05cx.com/)，或用 `/author` 取得 [作者網站](https://gary05cx.com/)。
 - 未執行 `/install` 或已執行 `/uninstall` 的頻道，平常不記錄訊息。只有真人提及或回覆 Bot 時，才保存該次對話、向 Discord 讀取最近最多 20 則訊息作為前文，並保存實際使用的前文與處理紀錄。每次呼叫都會更新近期前文。
 - 管理員可用 `/uninstall` 關閉頻道的持續記錄與自動回覆，改為提及或回覆 Bot 才觸發。先前的聊天紀錄仍保留並可用於前文。
@@ -26,7 +28,7 @@ cp .env.example .env
 ./bin/discord-bot run
 ```
 
-[安裝與設定](docs/configuration.md)包含下載驗證、Go 建置、指令註冊和移除，以及模型、DuckDB 和 PostgreSQL 設定。[Ubuntu 部署](docs/ubuntu.md)涵蓋 systemd、備份、遷移及回滾。保留的 Bun 原始碼與 `deploy/systemd.bun.service` 可用於回滾和未驗證的 DuckDB 平台。
+[安裝與設定](docs/configuration.md)包含下載驗證、Go 建置、指令註冊和移除，以及模型、DuckDB 和 PostgreSQL 設定。[Ubuntu 部署](docs/ubuntu.md)涵蓋 systemd、備份、遷移及回滾。
 
 每隻 Bot 的 `BOT_MAX_CONCURRENT_TURNS` 預設為 `8`，允許 `1–8`。獨立問題可以同時處理，各自回覆原訊息。同一人在同頻道的請求及明確引用未完成回答的追問依序處理。部署時從 `2` 開始量測，逐步提高。設定為 `1` 可使用舊版的處理順序。
 
