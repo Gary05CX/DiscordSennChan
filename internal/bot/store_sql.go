@@ -88,7 +88,7 @@ ON CONFLICT (id) DO NOTHING RETURNING id`
   WHERE e.outcome = 'received'
     AND ($2::text IS NULL OR e.route_id = $3
       OR ($4 AND e.route_id IS NULL))
-    AND e.stage IN ('decide', 'filter_input', 'filter_output', 'draft', 'search_gate', 'answer')
+    AND e.stage IN ('decide', 'filter_input', 'filter_output', 'draft', 'search_gate', 'answer', 'catchup', 'catchup_map', 'catchup_reduce')
 ), tokens AS (
   SELECT same_model,
     CASE WHEN input ~ '^[0-9]{1,18}$' THEN input::bigint END AS input,
