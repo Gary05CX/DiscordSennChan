@@ -147,14 +147,20 @@ func (d *discordAPI) inspect(ctx context.Context, s Scope) (*Observation, error)
 	}
 	return o, nil
 }
+func (d *discordAPI) historyPage(ctx context.Context, ch, before string, limit int) ([]discord.Message, error) {
+	return d.client.Rest.GetMessages(sid(ch), 0, sid(before), 0, limit, rest.WithCtx(ctx))
+}
+func historyEligible(m discord.Message, self string, peers map[string]bool) bool {
+	return regular(m) && m.Content != thinkingText && (!m.Author.Bot || m.Author.ID.String() == self || peers[m.Author.ID.String()])
+}
 func (d *discordAPI) history(ctx context.Context, ch, before string, limit int) ([]Message, error) {
-	h, err := d.client.Rest.GetMessages(sid(ch), 0, sid(before), 0, limit, rest.WithCtx(ctx))
+	h, err := d.historyPage(ctx, ch, before, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []Message{}
 	for _, m := range h {
-		if !regular(m) || (m.Author.Bot && (m.Content == thinkingText || (m.Author.ID != d.client.ApplicationID && !d.peers[m.Author.ID.String()]))) {
+		if !historyEligible(m, d.client.ApplicationID.String(), d.peers) {
 			continue
 		}
 		role := "user"

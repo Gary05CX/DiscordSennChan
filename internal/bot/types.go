@@ -89,6 +89,7 @@ type Installation struct {
 	Enabled bool `json:"enabled"`
 }
 type CommandResult struct {
+	Public       string        `json:"-"`
 	Outcome      string        `json:"outcome"`
 	Code         string        `json:"code"`
 	Reply        *string       `json:"reply,omitempty"`

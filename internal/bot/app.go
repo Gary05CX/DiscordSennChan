@@ -16,15 +16,17 @@ import (
 )
 
 type application struct {
-	cfg     config
-	store   *Store
-	journal *Journal
-	client  *disgobot.Client
-	gateway *discordAPI
-	http    *http.Client
-	embed   *embedder
-	runCtx  context.Context
-	fatal   chan error
+	cfg          config
+	store        *Store
+	journal      *Journal
+	client       *disgobot.Client
+	gateway      *discordAPI
+	http         *http.Client
+	embed        *embedder
+	runCtx       context.Context
+	fatal        chan error
+	conversation *conversation
+	catchups     catchupGuards
 
 	mu        sync.Mutex
 	installed map[string]bool
@@ -220,7 +222,11 @@ func (a *application) interaction(e *events.ApplicationCommandInteractionCreate)
 		(ch != nil && ch.Type() == discord.ChannelTypeDM),
 		canInstall:  p.Has(discord.PermissionViewChannel, discord.PermissionSendMessages, discord.PermissionReadMessageHistory),
 		canRemember: p.Has(discord.PermissionViewChannel)}
+	if i.Name == "catchup" {
+		w.hours = data.Int("hours")
+	}
 	if member := e.Member(); member != nil {
+		w.canCatchup = catchupPermissions(member.Permissions, p)
 		w.allowedInstall = member.Permissions.Has(discord.PermissionManageChannels) ||
 			member.Permissions.Has(discord.PermissionAdministrator)
 	}
@@ -301,6 +307,17 @@ func service(ctx context.Context, c config) error {
 		defer close(flushDone)
 		a.flushLoop(flushCtx)
 	}()
+	builder := &contextBuilder{store: db, discord: a.gateway, botID: client.ApplicationID.String(), embed: a.embed,
+		historyLimit: c.History, memoryLimit: c.Memory, imageLimit: c.Images, similarity: c.Similarity}
+	if c.OCR {
+		builder.ocr = &imageReader{sem: make(chan struct{}, 1), client: a.http}
+	}
+	conversation := &conversation{model: newModel(c, a.http), p: p, searchRoot: c.SearchURL, client: a.http}
+	a.conversation = conversation
+	if a.embed != nil {
+		conversation.memory = builder
+	}
+	worker := &turnWorker{store: db, journal: j, discord: a.gateway, context: builder, conversation: conversation, peers: c.Peers}
 	if err := client.OpenGateway(startup); err != nil {
 		stopFlush()
 		<-flushDone
@@ -309,16 +326,6 @@ func service(ctx context.Context, c config) error {
 		client.Close(closing)
 		return errors.New("could not open Discord Gateway")
 	}
-	builder := &contextBuilder{store: db, discord: a.gateway, botID: client.ApplicationID.String(), embed: a.embed,
-		historyLimit: c.History, memoryLimit: c.Memory, imageLimit: c.Images, similarity: c.Similarity}
-	if c.OCR {
-		builder.ocr = &imageReader{sem: make(chan struct{}, 1), client: a.http}
-	}
-	conversation := &conversation{model: newModel(c, a.http), p: p, searchRoot: c.SearchURL, client: a.http}
-	if a.embed != nil {
-		conversation.memory = builder
-	}
-	worker := &turnWorker{store: db, journal: j, discord: a.gateway, context: builder, conversation: conversation, peers: c.Peers}
 	workerDone := make(chan error, 1)
 	go func() {
 		select {

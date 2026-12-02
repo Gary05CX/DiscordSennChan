@@ -33,7 +33,7 @@ Windows Arm64 或使用 musl 的 Linux 可從原始碼建置 `postgresonly` 版�
 
 ### 註冊、列出和移除 Discord 指令
 
-- 正式註冊使用 `./bin/discord-bot commands deploy --scope global`，包括支援 Bot DM 的 `/remember`。Guild scope 僅用於指定的伺服器，可用 `--guild-id ID` 覆蓋測試 ID。切換版本時維持既有註冊範圍，註冊會逐條更新本 Bot 的六個同名指令。
+- 正式註冊使用 `./bin/discord-bot commands deploy --scope global`，包括支援 Bot DM 的 `/remember`。Guild scope 僅用於指定的伺服器，可用 `--guild-id ID` 覆蓋測試 ID。切換版本時維持既有註冊範圍，註冊會逐條更新本 Bot 的七個同名指令（停用 `catchup` 時為六個）。
 - 使用 `./bin/discord-bot commands list --scope guild`（或 `--scope global`）取得 ID。執行 `./bin/discord-bot commands delete --scope guild --id ID` 預覽，核對 application、伺服器及名稱後才加 `--apply`。全域指令改用 `--scope global`。
 - 刪除註冊會從 Discord 指令選單移除該項。要關閉特定頻道的自動回覆，用 `/uninstall`。資料刪除另依 [Ubuntu 資料維護](ubuntu.md#5-稽核與資料維護)執行。
 
@@ -91,5 +91,30 @@ Bot 預設讀專案內的 `config.json`。可從 [config.example.json](../config
 這個例子要在 `.env` 設定 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。每個 `id` 必須唯一，最多 5 條路線。用自架 API 可省略 `provider`，改填 `baseUrl`；如有金鑰，就填 `apiKeyEnv`。覆寫 preset 的 URL 時，預設金鑰不會送到其他地址。JSON 路線有值時取代單一 LLM 的環境設定；省略或留空時繼續用原設定。路線個別設定優先於 `modelDefaults`。兩者可調 `effort`、`controlEffort`、`reviewEffort`、`maxOutputTokens`、`controlMaxTokens`、`reviewMaxTokens`、`requestTimeoutMs`、`maxAttempts`、`tokenParameter` 和 `jsonMode`。
 
 餘額或配額用完時，Bot 直接依順序試下一個已設定的路線。限流、服務故障、逾時及無法使用的回應也可切換；安全攔截或有效的審查拒絕會照常處理。配額、認證或模型找不到時預設冷卻 300 秒，暫時故障預設 30 秒，供應商回傳較長的 `Retry-After` 時會延長冷卻，最多 24 小時。冷卻到期後，下次請求可再嘗試優先路線。每條路線每階段最多一至兩次嘗試，備援呼叫也會使用該路線的配額，並在稽核留下路線 ID。
+
+## 懶人包 `/catchup`
+
+預設啟用，僅限伺服器文字頻道；不需 `/install`。使用者和 Bot 都須有檢視頻道、讀取訊息歷史權限。回覆一律公開且不發送通知。預設由你上次發言之後開始，最多 12 小時；`hours` 可指定時數並忽略上次發言。頻道的歷史起點仍優先。訊息太少時只列出內容，不生成摘要；成人頻道仍須通過輸入／輸出審查。
+
+`config.json` 可加入 `catchup` 物件，省略的欄位沿用下表預設。未知欄位、超出範圍或無效時區會令設定驗證失敗。
+
+| 欄位 | 預設 | 範圍／說明 |
+| --- | --- | --- |
+| `enabled` | `true` | 啟用指令；停用後已有的註冊需由管理者移除 |
+| `maxHours` | 12 | 1–24 |
+| `minMessages` | 5 | 1–50，少於此數只列出最多 5 則 |
+| `maxMessages` | 600 | 50–2000，保留最新訊息 |
+| `pageCap` | 10 | 1–30，每頁最多 100 則，總讀取時限 45 秒 |
+| `singlePassChars` | 20000 | 4000–60000，超過後分塊整理再合併 |
+| `maxChunks` | 4 | 1–8，每塊最多 16000 字元，保留最新塊 |
+| `maxReplyChars` | 1900 | 500–1990 |
+| `includePeerBots` | `true` | 包含 `PEER_BOT_IDS` 設定的同伴 Bot |
+| `persistFetched` | `true` | 透過既有儲存流程回填合資格的訊息，依 ID 去重，遵守歷史起點與 epoch |
+| `cooldownSeconds` | 120 | 0–3600，每位使用者冷卻 |
+| `maxConcurrent` | 2 | 1–8，全 Bot 同時整理上限；每頻道仍限一次 |
+| `maxRunsPerChannelPerHour` | 12 | 1–120 |
+| `timezone` | `Asia/Hong_Kong` | 有效的 IANA 時區 |
+
+摘要採用目前載入的人設作輕微語氣參考。懶人包及成人審查的模型稽核不保存逐字稿、摘要或供應商錯誤正文；只保存模型、用量及數量等中繼資料，費用仍計入 `/usage`。指令結果不保存摘要。`persistFetched` 回填的是原始頻道訊息，與摘要稽核分開；設為 `false` 可關閉這項回填。
 
 `conversation` 可調近期前文數（1–50）、一次向量檢索的結果上限（1–15）及每則訊息最多讀取的圖片數（1–5）。`rememberAllowedUserIds` 可開放指定 Discord 使用者匯入參考資料。SearXNG、OCR、手動資料匯入及其他 Bot 互聊皆可按需啟用。
