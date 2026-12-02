@@ -180,7 +180,11 @@ func commandsCLI(ctx context.Context, env Environment, args []string, out io.Wri
 	if _, err := readProfile(env); err != nil {
 		return err
 	}
-	cmds := catalog(target.global)
+	f, err := readFileConfig(env)
+	if err != nil {
+		return err
+	}
+	cmds := catalog(target.global, f.Catchup)
 	if preview {
 		_, err := fmt.Fprintln(out, compactJSON(Fields{"scope": *scope, "commands": cmds}))
 		return err

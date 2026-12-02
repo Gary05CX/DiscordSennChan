@@ -96,4 +96,11 @@ DM 匯入的資料是這隻 Bot 的共用知識，可供它在不同伺服器及
 
 只有草稿或回答可取回輸出開頭已完整閉合、且通過欄位驗證的 JSON 物件，捨棄其後的異常續寫；不補字、不猜測半截 JSON，也不從前置推理文字中擷取。審查、插話與搜尋許可必須正常結束並通過完整 JSON 驗證。復原後的回答仍會經過公開文字清理及 NSFW 輸出審查。
 
-每次模型請求前（包含重試和切換供應商）都重新確認頻道範圍及安裝狀態。所有嘗試的請求、原始回應、推理與用量都保留；`invalid`、`retry`、`recovered` 事件附上原因與次數。HTTP 失敗另保存供應商錯誤正文、request ID 與重試等待時間，`/usage` 會計入每次已回傳的用量。備援路線及冷卻設定見[安裝與設定](docs/configuration.md#設定備用供應商與參數)。
+每次模型請求前（包含重試和切換供應商）都重新確認頻道範圍及安裝狀態。一般對話的所有嘗試請求、原始回應、推理與用量都保留（`/catchup` 例外：僅保存模型與用量等中繼資料，不保存摘要或模型輸入正文）；`invalid`、`retry`、`recovered` 事件附上原因與次數。HTTP 失敗另保存供應商錯誤正文、request ID 與重試等待時間，`/usage` 會計入每次已回傳的用量。備援路線及冷卻設定見[安裝與設定](docs/configuration.md#設定備用供應商與參數)。
+
+
+## License
+
+Copyright (C) 2026 Gary05CX
+
+This program is free software under the GNU General Public License v3.0 (SPDX: GPL-3.0-only). See [LICENSE](LICENSE) for the full terms.
