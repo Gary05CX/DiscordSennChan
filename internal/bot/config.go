@@ -34,7 +34,48 @@ type routeConfig struct {
 	KeyEnv   string `json:"apiKeyEnv"`
 	Model    string `json:"model"`
 }
+type catchupConfig struct {
+	Enabled                  bool   `json:"enabled"`
+	MaxHours                 int    `json:"maxHours"`
+	MinMessages              int    `json:"minMessages"`
+	MaxMessages              int    `json:"maxMessages"`
+	PageCap                  int    `json:"pageCap"`
+	SinglePassChars          int    `json:"singlePassChars"`
+	MaxChunks                int    `json:"maxChunks"`
+	MaxReplyChars            int    `json:"maxReplyChars"`
+	IncludePeerBots          bool   `json:"includePeerBots"`
+	PersistFetched           bool   `json:"persistFetched"`
+	CooldownSeconds          int    `json:"cooldownSeconds"`
+	MaxConcurrent            int    `json:"maxConcurrent"`
+	MaxRunsPerChannelPerHour int    `json:"maxRunsPerChannelPerHour"`
+	Timezone                 string `json:"timezone"`
+}
+
+func defaultCatchup() catchupConfig {
+	return catchupConfig{true, 12, 5, 600, 10, 20000, 4, 1900, true, true, 120, 2, 12, "Asia/Hong_Kong"}
+}
+func (c catchupConfig) validate() error {
+	for _, v := range []struct{ n, lo, hi int }{
+		{c.MaxHours, 1, 24}, {c.MinMessages, 1, 50}, {c.MaxMessages, 50, 2000},
+		{c.PageCap, 1, 30}, {c.SinglePassChars, 4000, 60000}, {c.MaxChunks, 1, 8},
+		{c.MaxReplyChars, 500, 1990}, {c.CooldownSeconds, 0, 3600}, {c.MaxConcurrent, 1, 8},
+		{c.MaxRunsPerChannelPerHour, 1, 120},
+	} {
+		if v.n < v.lo || v.n > v.hi {
+			return errors.New("catchup configuration value out of range")
+		}
+	}
+	if c.Timezone == "" {
+		return errors.New("invalid catchup timezone")
+	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil {
+		return errors.New("invalid catchup timezone")
+	}
+	return nil
+}
+
 type fileConfig struct {
+	Catchup  catchupConfig `json:"catchup"`
 	Allowed  []string      `json:"rememberAllowedUserIds"`
 	Routes   []routeConfig `json:"llmProviders"`
 	Defaults modelTuning   `json:"modelDefaults"`
@@ -81,6 +122,7 @@ type peerPolicy struct {
 	Max, Cooldown, Window int
 }
 type config struct {
+	Catchup catchupConfig
 	Credentials
 	DB                                       databaseConfig
 	Routes                                   []modelConfig
@@ -293,18 +335,26 @@ func forEnvironment(env Environment, prefix string) (*modelConfig, error) {
 	c.Timeout = time.Duration(timeout) * time.Millisecond
 	return &c, nil
 }
-func loadConfig(env Environment) (config, error) {
-	var c config
+func readFileConfig(env Environment) (fileConfig, error) {
 	path := first(env("BOT_CONFIG_PATH"), "config.json")
-	var f fileConfig
+	f := fileConfig{Catchup: defaultCatchup()}
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		if err := decode(raw, &f, true); err != nil || string(rawTrim(raw)) == "null" {
-			return c, errors.New("invalid config.json")
+			return f, errors.New("invalid config.json")
 		}
 	} else if env("BOT_CONFIG_PATH") != "" || !errors.Is(err, os.ErrNotExist) {
-		return c, errors.New("cannot read bot configuration file")
+		return f, errors.New("cannot read bot configuration file")
 	}
+	return f, f.Catchup.validate()
+}
+func loadConfig(env Environment) (config, error) {
+	var c config
+	f, err := readFileConfig(env)
+	if err != nil {
+		return c, err
+	}
+	c.Catchup = f.Catchup
 	c.Credentials, err = credentials(env)
 	if err != nil {
 		return c, err

@@ -16,7 +16,11 @@ import (
 	"github.com/disgoorg/omit"
 )
 
-func catalog(global bool) []discord.ApplicationCommandCreate {
+func catalog(global bool, settings ...catchupConfig) []discord.ApplicationCommandCreate {
+	c := defaultCatchup()
+	if len(settings) > 0 {
+		c = settings[0]
+	}
 	makeCommand := func(name, description string) discord.SlashCommandCreate {
 		c := discord.SlashCommandCreate{Name: name, Description: description}
 		if global {
@@ -39,8 +43,19 @@ func catalog(global bool) []discord.ApplicationCommandCreate {
 	}}
 	usage := makeCommand("usage", usageDescription)
 	usage.DefaultMemberPermissions = omit.NewNilPtr[discord.Permissions]()
-	return []discord.ApplicationCommandCreate{install, uninstall, remember,
+	cmds := []discord.ApplicationCommandCreate{install, uninstall, remember,
 		makeCommand("help", "查看 Bot 簡介與使用方式"), makeCommand("author", "查看作者網站"), usage}
+	if c.Enabled {
+		description := fmt.Sprintf("整理你上次發言後頻道的懶人包（最多 %d 小時）", c.MaxHours)
+		catchup := makeCommand("catchup", description)
+		catchup.NameLocalizations = map[discord.Locale]string{discord.LocaleChineseTW: "懶人包"}
+		catchup.DescriptionLocalizations = map[discord.Locale]string{discord.LocaleChineseTW: description}
+		catchup.Options = []discord.ApplicationCommandOption{discord.ApplicationCommandOptionInt{
+			Name: "hours", Description: "改為整理最近幾小時，忽略上次發言時間", MinValue: ptr(1), MaxValue: ptr(c.MaxHours),
+		}}
+		cmds = append(cmds, catchup)
+	}
+	return cmds
 }
 func result(outcome, code, reply string) CommandResult {
 	return CommandResult{Outcome: outcome, Code: code, Reply: ptr(reply)}
@@ -190,6 +205,8 @@ type interactionWork struct {
 	allowedInstall bool
 	canInstall     bool
 	canRemember    bool
+	canCatchup     bool
+	hours          int
 	previous       <-chan struct{}
 }
 
@@ -230,11 +247,17 @@ func (a *application) command(ctx context.Context, w interactionWork) error {
 	var r CommandResult
 	var err error
 	ack := func() error {
-		err := w.event.DeferCreateMessage(i.GuildID != nil, rest.WithCtx(ctx))
+		err := w.event.DeferCreateMessage(i.Name != "catchup" && i.GuildID != nil, rest.WithCtx(ctx))
 		w.deferred = err == nil
 		return err
 	}
 	switch i.Name {
+	case "catchup":
+		if r = a.catchupCheck(w); r.Code == "" {
+			if err = ack(); err == nil {
+				r, err = a.runCatchup(ctx, w)
+			}
+		}
 	case "install", "uninstall":
 		switch {
 		case w.channel == nil:
@@ -328,14 +351,15 @@ func (a *application) command(ctx context.Context, w interactionWork) error {
 	if err := complete(r); err != nil {
 		return err
 	}
-	if r.Reply == nil {
+	reply := first(r.Public, val(r.Reply))
+	if reply == "" {
 		return nil
 	}
 	e := w.event
 	if w.deferred {
-		_, err = a.client.Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), discord.NewMessageUpdate().WithContent(*r.Reply), rest.WithCtx(ctx))
+		_, err = a.client.Rest.UpdateInteractionResponse(e.ApplicationID(), e.Token(), discord.NewMessageUpdate().WithContent(reply).WithAllowedMentions(noMentions()), rest.WithCtx(ctx))
 	} else {
-		err = e.CreateMessage(discord.NewMessageCreate().WithContent(*r.Reply).WithEphemeral(i.GuildID != nil), rest.WithCtx(ctx))
+		err = e.CreateMessage(discord.NewMessageCreate().WithContent(reply).WithAllowedMentions(noMentions()).WithEphemeral(i.Name != "catchup" && i.GuildID != nil), rest.WithCtx(ctx))
 	}
 	return a.logCommandReply(i.ID, err)
 }
